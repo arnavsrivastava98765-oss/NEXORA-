@@ -1,7 +1,21 @@
 let csrfToken = '';
+const AUTH_KEY = 'nexora_access_passcode';
+let authToken = typeof window !== 'undefined' ? window.sessionStorage.getItem(AUTH_KEY) || '' : '';
 
 export function setCsrfToken(token: string) {
   csrfToken = token;
+}
+
+export function setAuthToken(token: string) {
+  authToken = token.trim();
+  if (typeof window !== 'undefined') {
+    if (authToken) window.sessionStorage.setItem(AUTH_KEY, authToken);
+    else window.sessionStorage.removeItem(AUTH_KEY);
+  }
+}
+
+export function getAuthToken(): string {
+  return authToken;
 }
 
 export class ApiError extends Error {
@@ -20,6 +34,9 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   const method = (init.method || 'GET').toUpperCase();
   if (method !== 'GET' && method !== 'HEAD' && csrfToken) {
     headers.set('X-Nexora-CSRF', csrfToken);
+  }
+  if (authToken) {
+    headers.set('Authorization', `Bearer ${authToken}`);
   }
   if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
@@ -78,6 +95,7 @@ export async function streamChat(
     Accept: 'text/event-stream',
   };
   if (csrfToken) headers['X-Nexora-CSRF'] = csrfToken;
+  if (authToken) headers['Authorization'] = `Bearer ${authToken}`;
 
   const resp = await fetch(`/api/v1/conversations/${conversationId}/stream`, {
     method: 'POST',

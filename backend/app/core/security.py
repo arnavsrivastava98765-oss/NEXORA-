@@ -76,10 +76,13 @@ class SecurityError(Exception):
 
 
 class CSRFManager:
-    """Per-process cryptographic CSRF nonce for loopback browser requests."""
+    """Cryptographic CSRF nonce (per-process locally; deployment-seeded on stateless serverless)."""
 
-    def __init__(self) -> None:
-        self._token = secrets.token_urlsafe(32)
+    def __init__(self, seed: str = "") -> None:
+        if seed:
+            self._token = hmac.new(seed.encode("utf-8"), b"nexora-csrf-v1", hashlib.sha256).hexdigest()
+        else:
+            self._token = secrets.token_urlsafe(32)
 
     @property
     def token(self) -> str:

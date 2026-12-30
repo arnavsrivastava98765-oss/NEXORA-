@@ -41,6 +41,9 @@ def init_db(settings: Settings | None = None) -> tuple[Engine, sessionmaker[Sess
     cfg = settings or get_settings()
     _engine = build_engine(cfg.resolved_database_url)
     _session_factory = sessionmaker(bind=_engine, autoflush=False, autocommit=False, expire_on_commit=False)
+    if cfg.is_vercel:
+        from app.models import entities  # noqa: F401
+        Base.metadata.create_all(bind=_engine)
     return _engine, _session_factory
 
 

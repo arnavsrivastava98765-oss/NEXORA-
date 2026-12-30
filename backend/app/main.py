@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hmac
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -48,7 +49,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         redoc_url=None,
         lifespan=lifespan,
     )
-    app.state.csrf = CSRFManager()
+    csrf_seed = (cfg.nexora_auth_token.strip() or os.environ.get("VERCEL_DEPLOYMENT_ID", "")) if cfg.is_vercel else ""
+    app.state.csrf = CSRFManager(seed=csrf_seed)
     app.state.rate_limiter = SlidingWindowRateLimiter(max_requests=180, window_seconds=60)
     app.state.get_rate_limiter = SlidingWindowRateLimiter(max_requests=240, window_seconds=60)
     app.state.settings = cfg
@@ -59,10 +61,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if request.method == "OPTIONS":
             return _apply_security_headers(await call_next(request))
 
-        # 1. Host header validation (DNS rebinding defense)
+        # 1. Host header validation (DNS rebinding defense; Vercel edge validates Host in cloud)
         if cfg.nexora_env != "test":
             host = request.headers.get("host")
-            if not validate_host_header(host, cfg.nexora_host, cfg.nexora_allow_public_bind):
+            if not validate_host_header(host, cfg.nexora_host, cfg.nexora_allow_public_bind or cfg.is_vercel):
                 return _apply_security_headers(
                     JSONResponse(status_code=400, content={"detail": "Invalid Host header."})
                 )

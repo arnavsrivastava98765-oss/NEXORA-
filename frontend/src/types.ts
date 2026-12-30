@@ -6,6 +6,7 @@ export interface SessionInfo {
   app: string;
   data_dir: string;
   loopback_only: boolean;
+  cloud_mode?: boolean;
   auth_required: boolean;
   sandbox: {
     enabled: boolean;

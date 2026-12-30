@@ -7,7 +7,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { apiFetch, setCsrfToken } from './api';
+import { ApiError, apiFetch, setAuthToken, setCsrfToken } from './api';
 import { AgentsView } from './components/AgentsView';
 import { ChatView } from './components/ChatView';
 import { MediaView, ResearchView, SettingsView } from './components/ExtraViews';
@@ -46,6 +46,8 @@ export default function App() {
   const [rankedModels, setRankedModels] = useState<RankedModel[]>([]);
   const [activeProject, setActiveProject] = useState<ProjectInfo | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
+  const [authLocked, setAuthLocked] = useState(false);
+  const [passcodeInput, setPasscodeInput] = useState('');
   const [oauthMsg, setOauthMsg] = useState<string | null>(null);
   const bootedRef = useRef(false);
 
@@ -60,50 +62,58 @@ export default function App() {
     }
   };
 
+  const bootstrap = async () => {
+    setBootError(null);
+    setAuthLocked(false);
+    try {
+      const s = await apiFetch<SessionInfo>('/session');
+      setCsrfToken(s.csrf_token);
+      setSession(s);
+      setActiveProject(s.active_project);
+
+      const [pers, pr] = await Promise.all([
+        apiFetch<Personality[]>('/personalities'),
+        apiFetch<Preferences>('/preferences'),
+      ]);
+      setPersonalities(pers);
+      setPrefs(pr);
+
+      const params = new URLSearchParams(window.location.search);
+      const isOpenRouterCallback =
+        window.location.pathname === '/oauth/openrouter' || params.get('oauth') === 'openrouter';
+      if (isOpenRouterCallback && params.get('code') && params.get('state')) {
+        try {
+          await apiFetch('/providers/openrouter/oauth/exchange', {
+            method: 'POST',
+            body: JSON.stringify({ code: params.get('code'), state: params.get('state') }),
+          });
+          setOauthMsg('OpenRouter connected. Key saved in OS Credential Manager.');
+          window.history.replaceState({}, '', '/');
+          await loadModels(pr.routing_mode, true);
+          return;
+        } catch (err) {
+          setOauthMsg(err instanceof Error ? err.message : 'OpenRouter sign-in failed.');
+        } finally {
+          window.history.replaceState({}, '', '/');
+        }
+      } else if (isOpenRouterCallback && params.get('error')) {
+        setOauthMsg(`OpenRouter sign-in cancelled or failed: ${params.get('error')}`);
+        window.history.replaceState({}, '', '/');
+      }
+      await loadModels(pr.routing_mode, false);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setAuthLocked(true);
+        return;
+      }
+      setBootError(err instanceof Error ? err.message : 'Backend unreachable.');
+    }
+  };
+
   useEffect(() => {
     if (bootedRef.current) return;
     bootedRef.current = true;
-    (async () => {
-      try {
-        const s = await apiFetch<SessionInfo>('/session');
-        setCsrfToken(s.csrf_token);
-        setSession(s);
-        setActiveProject(s.active_project);
-
-        const [pers, pr] = await Promise.all([
-          apiFetch<Personality[]>('/personalities'),
-          apiFetch<Preferences>('/preferences'),
-        ]);
-        setPersonalities(pers);
-        setPrefs(pr);
-
-        const params = new URLSearchParams(window.location.search);
-        const isOpenRouterCallback =
-          window.location.pathname === '/oauth/openrouter' || params.get('oauth') === 'openrouter';
-        if (isOpenRouterCallback && params.get('code') && params.get('state')) {
-          try {
-            await apiFetch('/providers/openrouter/oauth/exchange', {
-              method: 'POST',
-              body: JSON.stringify({ code: params.get('code'), state: params.get('state') }),
-            });
-            setOauthMsg('OpenRouter connected. Key saved in OS Credential Manager.');
-            window.history.replaceState({}, '', '/');
-            await loadModels(pr.routing_mode, true);
-            return;
-          } catch (err) {
-            setOauthMsg(err instanceof Error ? err.message : 'OpenRouter sign-in failed.');
-          } finally {
-            window.history.replaceState({}, '', '/');
-          }
-        } else if (isOpenRouterCallback && params.get('error')) {
-          setOauthMsg(`OpenRouter sign-in cancelled or failed: ${params.get('error')}`);
-          window.history.replaceState({}, '', '/');
-        }
-        await loadModels(pr.routing_mode, false);
-      } catch (err) {
-        setBootError(err instanceof Error ? err.message : 'Backend unreachable on 127.0.0.1:8000.');
-      }
-    })();
+    void bootstrap();
   }, []);
 
   const handleRoutingMode = async (mode: RoutingMode) => {
@@ -114,6 +124,43 @@ export default function App() {
     setPrefs(updated);
     await loadModels(mode, false);
   };
+
+  if (authLocked) {
+    return (
+      <div className="h-full flex items-center justify-center bg-[var(--bg-canvas)] text-[var(--ink-primary)] px-6">
+        <div className="panel w-full max-w-sm p-6 space-y-4">
+          <div className="flex items-center gap-3">
+            <FridayAvatar size={36} state="idle" label="NEXORA FRIDAY lock" />
+            <div>
+              <h1 className="font-display text-lg font-medium">NEXORA — Access Gate</h1>
+              <p className="text-xs text-[var(--ink-muted)]">Enter your NEXORA access passcode to unlock FRIDAY.</p>
+            </div>
+          </div>
+          <form
+            className="space-y-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!passcodeInput.trim()) return;
+              setAuthToken(passcodeInput);
+              setPasscodeInput('');
+              void bootstrap();
+            }}
+          >
+            <input
+              type="password"
+              value={passcodeInput}
+              onChange={(e) => setPasscodeInput(e.target.value)}
+              placeholder="Access passcode"
+              className="focus-ring field w-full px-3.5 py-2 text-sm font-mono"
+            />
+            <button type="submit" className="focus-ring btn-primary w-full py-2 text-sm">
+              Unlock
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="h-full flex bg-[var(--bg-canvas)] text-[var(--ink-primary)] overflow-hidden">
@@ -167,7 +214,7 @@ export default function App() {
             title={bootError ? 'Backend offline' : 'Loopback backend online'}
           />
           <span className="hidden sm:inline truncate">
-            {bootError ? 'Backend offline' : session?.loopback_only ? 'Local · 127.0.0.1' : 'Network'}
+            {bootError ? 'Backend offline' : session?.cloud_mode ? 'Cloud · Vercel' : session?.loopback_only ? 'Local · 127.0.0.1' : 'Network'}
           </span>
         </div>
       </nav>
@@ -176,7 +223,7 @@ export default function App() {
       <main className="flex-1 min-w-0 min-h-0 flex flex-col">
         {bootError && (
           <div className="border-b border-[var(--border-subtle)] bg-[rgba(248,113,113,0.08)] px-5 py-2 text-xs text-[var(--status-err)]">
-            {bootError} Start FastAPI on <code className="font-mono">127.0.0.1:8000</code>.
+            {bootError}
           </div>
         )}
         {oauthMsg && (

@@ -12,7 +12,9 @@ LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "[::1]"})
 
 
 def default_data_dir() -> Path:
-    """Place mutable local DB/backups outside OneDrive on Windows to avoid WAL lock corruption."""
+    """Place mutable local DB/backups outside OneDrive on Windows; use /tmp on Vercel serverless."""
+    if os.environ.get("VERCEL") == "1":
+        return Path("/tmp/nexora")
     if os.name == "nt":
         local_app_data = os.environ.get("LOCALAPPDATA")
         if local_app_data:
@@ -21,6 +23,15 @@ def default_data_dir() -> Path:
     if xdg:
         return Path(xdg) / "nexora"
     return Path.home() / ".local" / "share" / "nexora"
+
+
+def _normalize_db_url(raw: str) -> str:
+    url = raw.strip()
+    if url.startswith("postgres://"):
+        return "postgresql+psycopg://" + url[len("postgres://") :]
+    if url.startswith("postgresql://"):
+        return "postgresql+psycopg://" + url[len("postgresql://") :]
+    return url
 
 
 class Settings(BaseSettings):
@@ -118,9 +129,18 @@ class Settings(BaseSettings):
         return base
 
     @property
+    def is_vercel(self) -> bool:
+        return os.environ.get("VERCEL") == "1"
+
+    @property
     def resolved_database_url(self) -> str:
-        if self.nexora_database_url.strip():
-            return self.nexora_database_url.strip()
+        for candidate in (
+            self.nexora_database_url,
+            os.environ.get("POSTGRES_URL", ""),
+            os.environ.get("DATABASE_URL", ""),
+        ):
+            if candidate and candidate.strip():
+                return _normalize_db_url(candidate)
         db_file = self.data_dir_path / "nexora.db"
         return f"sqlite:///{db_file.as_posix()}"
 
@@ -136,6 +156,8 @@ class Settings(BaseSettings):
 
     def validate_startup_safety(self) -> None:
         """Fail closed if configured to bind off loopback without explicit opt-in and auth."""
+        if self.is_vercel:
+            return
         if not self.is_loopback_host:
             if not self.nexora_allow_public_bind or len(self.nexora_auth_token.strip()) < 24:
                 raise RuntimeError(
@@ -150,6 +172,10 @@ class Settings(BaseSettings):
 
         base = self.nexora_frontend_origin.rstrip("/")
         origins = {base}
+        for env_key in ("VERCEL_URL", "VERCEL_PROJECT_PRODUCTION_URL", "VERCEL_BRANCH_URL"):
+            host_val = os.environ.get(env_key, "").strip().rstrip("/")
+            if host_val:
+                origins.add(host_val if host_val.startswith("https://") else f"https://{host_val}")
         if self.nexora_env == "development":
             parsed = urlparse(base)
             host = (parsed.hostname or "").lower()
