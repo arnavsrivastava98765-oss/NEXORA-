@@ -1,0 +1,60 @@
+from __future__ import annotations
+
+from collections.abc import Generator
+
+from sqlalchemy import Engine, create_engine, event
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+
+from app.core.config import Settings, get_settings
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+def build_engine(database_url: str) -> Engine:
+    is_sqlite = database_url.startswith("sqlite:")
+    connect_args = {"check_same_thread": False, "timeout": 15} if is_sqlite else {}
+    engine = create_engine(
+        database_url,
+        connect_args=connect_args,
+        future=True,
+        pool_pre_ping=not is_sqlite,
+    )
+    if is_sqlite:
+        @event.listens_for(engine, "connect")
+        def _set_sqlite_pragmas(dbapi_conn, _connection_record):  # type: ignore[no-untyped-def]
+            cursor = dbapi_conn.cursor()
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA busy_timeout=5000")
+            cursor.close()
+    return engine
+
+
+_engine: Engine | None = None
+_session_factory: sessionmaker[Session] | None = None
+
+
+def init_db(settings: Settings | None = None) -> tuple[Engine, sessionmaker[Session]]:
+    global _engine, _session_factory
+    cfg = settings or get_settings()
+    _engine = build_engine(cfg.resolved_database_url)
+    _session_factory = sessionmaker(bind=_engine, autoflush=False, autocommit=False, expire_on_commit=False)
+    return _engine, _session_factory
+
+
+def get_session_factory() -> sessionmaker[Session]:
+    global _session_factory
+    if _session_factory is None:
+        init_db()
+    assert _session_factory is not None
+    return _session_factory
+
+
+def get_db() -> Generator[Session, None, None]:
+    db = get_session_factory()()
+    try:
+        yield db
+    finally:
+        db.close()
