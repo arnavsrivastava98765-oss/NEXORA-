@@ -86,10 +86,20 @@ def set_secret_in_keyring(name: str, value: str) -> None:
     cleaned = value.strip()
     if not cleaned:
         raise ValueError("Secret value cannot be empty.")
+    env_var = SECRET_ENV_MAP[name]
+    if os.environ.get("VERCEL") == "1":
+        raise RuntimeError(
+            f"Cloud deployments do not have an OS keyring. Add {env_var} in Vercel → Settings → Environment Variables, then Redeploy."
+        )
     kr = _keyring_module()
     if kr is None:
-        raise RuntimeError("OS keyring backend is unavailable on this host. Set the key in .env instead.")
-    kr.set_password(KEYRING_SERVICE, name, cleaned)
+        raise RuntimeError(f"OS keyring backend is unavailable on this host. Set {env_var} in .env instead.")
+    try:
+        kr.set_password(KEYRING_SERVICE, name, cleaned)
+    except Exception as exc:
+        raise RuntimeError(
+            f"OS keyring is unavailable here. Set {env_var} as an environment variable (or Vercel → Settings → Environment Variables), then restart/redeploy."
+        ) from exc
 
 
 def delete_secret_from_keyring(name: str) -> bool:
