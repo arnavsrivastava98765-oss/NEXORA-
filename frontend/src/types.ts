@@ -1,5 +1,6 @@
 export type NavSection = 'chat' | 'workspace' | 'agents' | 'research' | 'media' | 'settings';
 export type RoutingMode = 'all' | 'free_only' | 'local_only';
+export type PerformanceMode = 'normal' | 'efficient' | 'ultra';
 
 export interface SessionInfo {
   csrf_token: string;

@@ -147,3 +147,20 @@ async def test_anthropic_and_gemini_sse_parsing(tmp_settings: Settings) -> None:
     gchunks = [c async for c in GeminiAdapter(cfg).stream_chat(ChatPayload(model="gemini-test", messages=[{"role": "user", "content": "status"}]))]
     assert "".join(c.delta for c in gchunks) == "All systems online."
     assert gchunks[-1].usage is not None and gchunks[-1].usage.total_tokens == 12
+
+
+def test_chat_stream_request_performance_modes():
+    from pydantic import ValidationError
+
+    from app.api.routes import ChatStreamRequest
+
+    for mode in ("normal", "efficient", "ultra"):
+        req = ChatStreamRequest(content="Hello FRIDAY", performance_mode=mode)
+        assert req.performance_mode == mode
+    assert ChatStreamRequest(content="Default").performance_mode == "normal"
+
+    try:
+        ChatStreamRequest(content="Bad", performance_mode="turbo")  # type: ignore[arg-type]
+        raise AssertionError("Expected ValidationError for invalid performance_mode")
+    except ValidationError:
+        pass

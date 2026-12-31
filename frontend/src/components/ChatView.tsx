@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { motion } from 'framer-motion';
 import {
   AlertTriangle,
   ArrowUp,
@@ -21,10 +22,51 @@ import type {
   ChatMessage,
   ConversationDetail,
   ConversationSummary,
+  PerformanceMode,
   Personality,
   RankedModel,
   RoutingMode,
 } from '../types';
+
+const PERF_MODES: Array<{
+  id: PerformanceMode;
+  label: string;
+  hint: string;
+  dot: string;
+  textColor: string;
+  pillStyle: string;
+}> = [
+  {
+    id: 'normal',
+    label: 'Normal',
+    hint: 'Balanced routing and everyday depth',
+    dot: '#fbbf24',
+    textColor: 'text-[#fef3c7]',
+    pillStyle: 'bg-[#15171c] shadow-[0_4px_14px_rgba(217,119,6,0.28)]',
+  },
+  {
+    id: 'efficient',
+    label: 'Efficient',
+    hint: 'Fastest healthy model, tight concise replies',
+    dot: '#7dd3fc',
+    textColor: 'text-[#f0f9ff]',
+    pillStyle: 'bg-[linear-gradient(135deg,#0c4a6e,#0284c7)] shadow-[0_4px_14px_rgba(2,132,199,0.34)]',
+  },
+  {
+    id: 'ultra',
+    label: 'Ultra',
+    hint: 'Strongest leader model, 3-specialist team, expanded token budget',
+    dot: '#fde68a',
+    textColor: 'text-[#fefce8]',
+    pillStyle: 'bg-[linear-gradient(135deg,#3b0764,#6d28d9)] shadow-[0_4px_18px_rgba(124,58,237,0.38)]',
+  },
+];
+
+function readSavedPerfMode(): PerformanceMode {
+  if (typeof window === 'undefined') return 'normal';
+  const raw = window.localStorage.getItem('nexora_perf_mode');
+  return raw === 'efficient' || raw === 'ultra' ? raw : 'normal';
+}
 
 interface SpeechRecLike {
   lang: string;
@@ -74,6 +116,14 @@ export function ChatView({
   const [listening, setListening] = useState(false);
   const [voiceNote, setVoiceNote] = useState<string | null>(null);
   const [showModelPicker, setShowModelPicker] = useState(false);
+  const [perfMode, setPerfMode] = useState<PerformanceMode>(readSavedPerfMode);
+
+  const selectPerfMode = (next: PerformanceMode) => {
+    setPerfMode(next);
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem('nexora_perf_mode', next);
+    }
+  };
 
   const abortRef = useRef<AbortController | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -198,6 +248,7 @@ export function ChatView({
           model: target.model,
           personality: target.personality,
           routing_mode: routingMode,
+          performance_mode: perfMode,
           confirm_hosted_transfer: confirmHosted,
         },
         ac.signal,
@@ -267,7 +318,53 @@ export function ChatView({
 
   const activePersonalityId = active?.personality || defaultPersonality;
   const activePersonality = personalities.find((p) => p.id === activePersonalityId) || personalities[0];
+  const activePerf = PERF_MODES.find((m) => m.id === perfMode) ?? PERF_MODES[0];
   const isEmpty = !active || (active.messages.length === 0 && !streaming);
+
+  const modeSwitcher = (layoutGroup: string, compact = false) => (
+    <div
+      role="radiogroup"
+      aria-label="FRIDAY performance mode"
+      className={`inline-flex items-center rounded-full border border-[rgba(20,22,27,0.12)] bg-[rgba(255,255,255,0.82)] backdrop-blur-md shadow-[0_2px_10px_rgba(20,22,27,0.06)] ${
+        compact ? 'p-0.5 gap-0.5' : 'p-1 gap-1'
+      }`}
+    >
+      {PERF_MODES.map((m) => {
+        const isOn = perfMode === m.id;
+        return (
+          <button
+            key={m.id}
+            type="button"
+            role="radio"
+            aria-checked={isOn}
+            title={m.hint}
+            onClick={() => selectPerfMode(m.id)}
+            className={`focus-ring relative inline-flex items-center gap-1.5 rounded-full font-medium whitespace-nowrap transition-colors cursor-pointer ${
+              compact ? 'px-2.5 py-1 text-[11px]' : 'px-3.5 py-1.5 text-[12px]'
+            } ${isOn ? m.textColor : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'}`}
+          >
+            {isOn && (
+              <motion.span
+                layoutId={layoutGroup}
+                transition={{ type: 'spring', stiffness: 440, damping: 34 }}
+                className={`absolute inset-0 rounded-full ${m.pillStyle}`}
+                aria-hidden="true"
+              />
+            )}
+            <span
+              aria-hidden="true"
+              className="relative z-10 w-1.5 h-1.5 rounded-full shrink-0"
+              style={{
+                background: isOn ? m.dot : m.id === 'normal' ? '#d97706' : m.id === 'efficient' ? '#0284c7' : '#7c3aed',
+                opacity: isOn ? 1 : 0.72,
+              }}
+            />
+            <span className="relative z-10">{m.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
 
   const composerEl = (
     <div className="w-full max-w-2xl mx-auto">
@@ -324,9 +421,9 @@ export function ChatView({
               sendMessage();
             }
           }}
-          placeholder="Ask FRIDAY anything..."
+          placeholder="Ask FRIDAY..."
           aria-label="Message FRIDAY"
-          className="flex-1 resize-none bg-transparent py-2 text-[14.5px] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] outline-none max-h-36"
+          className="flex-1 min-w-0 resize-none bg-transparent py-2 text-[14px] sm:text-[14.5px] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] placeholder:truncate outline-none max-h-36"
         />
         {streaming ? (
           <button
@@ -586,36 +683,51 @@ export function ChatView({
         {/* Stage / Thread */}
         {isEmpty ? (
           <div className="hero-shade flex-1 overflow-y-auto px-4 sm:px-6 flex flex-col items-center justify-center">
-            <div className="w-full max-w-3xl flex flex-col items-center text-center py-4 sm:py-8">
-              {/* Movie-accurate molten-gold holographic FRIDAY sphere slowly revolving above chat */}
-              <div className="-my-4 sm:my-0 scale-[0.76] sm:scale-100 origin-center sm:mb-2">
+            <div className="w-full max-w-3xl flex flex-col items-center text-center py-3 sm:py-5">
+              {/* Movie-scene 3D Stark neural hologram — shifts color, density & arcs per mode */}
+              <div className="-my-12 sm:-my-6 scale-[0.70] sm:scale-100 origin-center pointer-events-none">
                 <FridayAvatar
-                  size={256}
+                  size={356}
+                  mode={perfMode}
                   state={streaming ? 'streaming' : errorMsg ? 'alert' : 'idle'}
                   statusLabel={errorMsg ? 'Active alert' : streaming ? 'Responding' : 'Standby'}
-                  label="FRIDAY molten-gold neural hologram"
+                  label={`FRIDAY ${activePerf.label} mode volumetric core`}
                 />
               </div>
 
-              {/* Minimal live state indicator tucked quietly beneath the sphere */}
-              <div className="inline-flex items-center gap-2 text-[10.5px] font-medium tracking-[0.2em] uppercase text-[var(--ink-muted)] mt-2 mb-1.5">
+              {/* Minimal live state indicator tucked quietly beneath the core */}
+              <div className="inline-flex items-center gap-2 text-[10.5px] font-medium tracking-[0.2em] uppercase text-[var(--ink-muted)] mt-1 mb-1">
                 <span
                   aria-hidden="true"
                   className="w-1.5 h-1.5 rounded-full friday-dot"
-                  style={{ background: errorMsg ? 'var(--status-err)' : streaming ? '#f59e0b' : '#d97706' }}
+                  style={{
+                    background: errorMsg
+                      ? 'var(--status-err)'
+                      : perfMode === 'efficient'
+                      ? '#0284c7'
+                      : perfMode === 'ultra'
+                      ? '#7c3aed'
+                      : '#d97706',
+                  }}
                 />
-                <span>{errorMsg ? 'Alert' : streaming ? 'Responding' : 'Standby'}</span>
+                <span>{errorMsg ? 'Alert' : streaming ? 'Responding' : `${activePerf.label} mode`}</span>
               </div>
 
-              <h1 className="font-display text-[32px] sm:text-[46px] font-semibold leading-[1.06] tracking-[-0.032em] text-[var(--ink-primary)] mb-2 text-balance">
+              <h1 className="font-display text-[30px] sm:text-[44px] font-semibold leading-[1.06] tracking-[-0.032em] text-[var(--ink-primary)] mb-1.5 text-balance">
                 Hi, I&apos;m FRIDAY.
               </h1>
-              <p className="text-[13.5px] sm:text-[14.5px] text-[var(--ink-secondary)] max-w-md mb-6 sm:mb-7">
-                {activePersonality?.tagline ?? 'Poised, sharp, playful, and charming by default.'}
+              <p className="text-[13px] sm:text-[14px] text-[var(--ink-secondary)] max-w-md mb-4">
+                {activePersonality?.tagline ?? 'Poised, sharp, playful, sassy & effortlessly self-assured.'}
               </p>
 
+              {/* Real Normal / Efficient / Ultra Performance Switcher */}
+              <div className="flex flex-col items-center gap-1.5 mb-5">
+                {modeSwitcher('friday-mode-hero')}
+                <span className="text-[11px] text-[var(--ink-muted)]">{activePerf.hint}</span>
+              </div>
+
               {/* Floating pure-white tactile command bar */}
-              <div className="w-full mb-7 sm:mb-8">{composerEl}</div>
+              <div className="w-full mb-6 sm:mb-7">{composerEl}</div>
 
               {/* Open-air collectible 3D gummy Jelly Companion mood shelf */}
               <div className="relative w-full max-w-3xl" role="group" aria-label="Personality modes">
@@ -697,7 +809,7 @@ export function ChatView({
                     className={`flex gap-3.5 ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
                   >
                     {m.role !== 'user' && (
-                      <FridayAvatar size={28} state={m.status === 'error' ? 'alert' : 'idle'} className="mt-1" />
+                      <FridayAvatar size={28} mode={perfMode} state={m.status === 'error' ? 'alert' : 'idle'} className="mt-1" />
                     )}
                     <div
                       className={
@@ -717,7 +829,7 @@ export function ChatView({
 
                 {streaming && (
                   <div className="flex gap-3.5">
-                    <FridayAvatar size={28} state="streaming" className="mt-1" />
+                    <FridayAvatar size={28} mode={perfMode} state="streaming" className="mt-1" />
                     <div className="flex-1 min-w-0 max-w-[72ch]">
                       {streamDraft ? (
                         <MarkdownView content={streamDraft} />
@@ -740,7 +852,11 @@ export function ChatView({
               </div>
             </div>
 
-            <footer className="shrink-0 px-5 py-4 border-t border-[var(--border-subtle)] bg-[rgba(244,243,239,0.88)] backdrop-blur-md">
+            <footer className="shrink-0 px-5 py-3.5 border-t border-[var(--border-subtle)] bg-[rgba(244,243,239,0.88)] backdrop-blur-md space-y-2">
+              <div className="max-w-2xl mx-auto flex items-center justify-between gap-2">
+                {modeSwitcher('friday-mode-footer', true)}
+                <span className="hidden sm:inline text-[11px] text-[var(--ink-muted)] truncate">{activePerf.hint}</span>
+              </div>
               {composerEl}
             </footer>
           </>

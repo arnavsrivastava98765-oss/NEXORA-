@@ -7,7 +7,7 @@ import re
 import time
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
@@ -199,6 +199,7 @@ class ChatStreamRequest(BaseModel):
     model: str | None = Field(default=None, max_length=200)
     personality: str | None = Field(default=None, max_length=40)
     routing_mode: RoutingMode = "all"
+    performance_mode: Literal["normal", "efficient", "ultra"] = "normal"
     confirm_hosted_transfer: bool = False
     temperature: float = Field(default=0.4, ge=0.0, le=2.0)
     max_tokens: int = Field(default=2048, ge=64, le=8192)
@@ -952,18 +953,66 @@ async def stream_conversation(
         role_directive=full_role_directive,
     )
 
+    # Apply real FRIDAY performance mode: normal (balanced), efficient (fast & crisp), ultra (full team + deep reasoning)
+    perf_mode = body.performance_mode
+    effective_max_tokens = body.max_tokens
+    effective_fast_chat = True
+    if perf_mode == "efficient":
+        sys_prompt = (
+            sys_prompt
+            + "\n\nPERFORMANCE MODE — EFFICIENT: Respond with maximum speed, clarity, and signal-to-noise. "
+            "Cut filler completely and deliver tight, direct, immediately usable answers."
+        )
+        # Prefer fastest proven healthy model among top candidates
+        if target_provider == "auto" or target_model == "auto":
+            with_lat = [
+                r
+                for r in ranked_chat_all
+                if r.avg_latency_ms is not None and (r.success_rate is None or r.success_rate >= 0.5)
+            ]
+            if with_lat:
+                fast_sorted = sorted(with_lat, key=lambda r: float(r.avg_latency_ms or 99999.0))
+                rest = [r for r in ranked_chat_all if r not in fast_sorted]
+                candidates = [(r.provider, r.id, r.local) for r in (fast_sorted + rest)[:6]]
+    elif perf_mode == "ultra":
+        effective_max_tokens = min(8192, max(body.max_tokens, 4096))
+        effective_fast_chat = False
+        sys_prompt = (
+            sys_prompt
+            + "\n\nPERFORMANCE MODE — ULTRA: Deliver your absolute strongest, deepest, most rigorously verified work. "
+            "Think through invariants, edge cases, security, and exact trade-offs before presenting the final answer."
+        )
+
     # Automatically assemble a parallel specialist team led by FRIDAY's STRONGEST healthy model
     team_roles: list[RoutingRole] = []
     leader_ranked = []
     if target_provider == "auto" or target_model == "auto":
-        team_roles = select_team_roles(body.content, routed_role, discovered)
-        if team_roles and require_confirm and not body.confirm_hosted_transfer:
+        if perf_mode == "efficient":
             team_roles = []
-        if team_roles:
+        elif perf_mode == "ultra":
             leader_ranked = select_leader_candidates(
                 discovered, db, mode=body.routing_mode, role_overrides=ov_map
             )
-            # Pin final FRIDAY Supervisor to the strongest healthy deep model (Gap #1!)
+            if leader_ranked:
+                candidates = [(r.provider, r.id, r.local) for r in leader_ranked]
+            if len(body.content.strip()) >= 12:
+                base_roles = select_team_roles(body.content, routed_role, discovered)
+                if not base_roles:
+                    fallback_r: RoutingRole = routed_role if routed_role != "CHAT" else "DEVELOPER"
+                    base_roles = [fallback_r, "ARCHITECT", "SECURITY"]
+                    if len({r for r in base_roles}) < 3:
+                        base_roles.append("RESEARCHER")
+                    base_roles = list(dict.fromkeys(base_roles))[:3]
+                team_roles = base_roles
+        else:
+            team_roles = select_team_roles(body.content, routed_role, discovered)
+        if team_roles and require_confirm and not body.confirm_hosted_transfer:
+            team_roles = []
+        if team_roles and not leader_ranked:
+            leader_ranked = select_leader_candidates(
+                discovered, db, mode=body.routing_mode, role_overrides=ov_map
+            )
+            # Pin final FRIDAY Supervisor to the strongest healthy deep model
             candidates = [(r.provider, r.id, r.local) for r in leader_ranked]
 
     user_msg_id = user_msg.id
@@ -1047,8 +1096,8 @@ async def stream_conversation(
                         messages=active_messages,
                         system_prompt=active_sys_prompt,
                         temperature=body.temperature,
-                        max_tokens=body.max_tokens,
-                        extra={"fast_chat": True},
+                        max_tokens=effective_max_tokens,
+                        extra={"fast_chat": effective_fast_chat},
                     )
                 ):
                     if await request.is_disconnected():
