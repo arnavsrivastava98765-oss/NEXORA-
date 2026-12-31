@@ -84,6 +84,7 @@ from app.services.model_ranker import (
     record_model_outcome,
 )
 from app.services.orchestrator import (
+    assess_task_difficulty,
     assign_models_to_subtasks,
     build_friday_system_context,
     decompose_task_with_leader,
@@ -945,6 +946,7 @@ async def stream_conversation(
         active_proj,
         routing_mode=body.routing_mode,
         role_overrides=ov_map,
+        performance_mode=body.performance_mode,
     )
     full_role_directive = "\n\n".join(filter(None, [role_directive, system_snapshot]))
     sys_prompt = build_system_prompt(
@@ -983,9 +985,14 @@ async def stream_conversation(
             "Think through invariants, edge cases, security, and exact trade-offs before presenting the final answer."
         )
 
-    # Automatically assemble a parallel specialist team led by FRIDAY's STRONGEST healthy model
+    # Adaptive squad sizing: FRIDAY decides how many specialist models to use (up to ALL 8
+    # in Ultra mode OR when she judges a task truly extreme, running in safe waves of 3).
     team_roles: list[RoutingRole] = []
     leader_ranked = []
+    difficulty, max_squad_workers = assess_task_difficulty(
+        body.content, routed_role, performance_mode=perf_mode
+    )
+    allow_full_squad = perf_mode == "ultra" or difficulty == "extreme"
     if target_provider == "auto" or target_model == "auto":
         if perf_mode == "efficient":
             team_roles = []
@@ -995,17 +1002,26 @@ async def stream_conversation(
             )
             if leader_ranked:
                 candidates = [(r.provider, r.id, r.local) for r in leader_ranked]
-            if len(body.content.strip()) >= 12:
-                base_roles = select_team_roles(body.content, routed_role, discovered)
+            if max_squad_workers > 0:
+                base_roles = select_team_roles(
+                    body.content,
+                    routed_role,
+                    discovered,
+                    max_roles=max_squad_workers,
+                    include_all_on_extreme=True,
+                )
                 if not base_roles:
                     fallback_r: RoutingRole = routed_role if routed_role != "CHAT" else "DEVELOPER"
-                    base_roles = [fallback_r, "ARCHITECT", "SECURITY"]
-                    if len({r for r in base_roles}) < 3:
-                        base_roles.append("RESEARCHER")
-                    base_roles = list(dict.fromkeys(base_roles))[:3]
+                    base_roles = list(dict.fromkeys([fallback_r, "ARCHITECT", "SECURITY", "TESTER"]))[: min(3, max_squad_workers)]
                 team_roles = base_roles
-        else:
-            team_roles = select_team_roles(body.content, routed_role, discovered)
+        elif max_squad_workers > 0:
+            team_roles = select_team_roles(
+                body.content,
+                routed_role,
+                discovered,
+                max_roles=max_squad_workers,
+                include_all_on_extreme=(difficulty == "extreme"),
+            )
         if team_roles and require_confirm and not body.confirm_hosted_transfer:
             team_roles = []
         if team_roles and not leader_ranked:
@@ -1042,8 +1058,8 @@ async def stream_conversation(
         active_messages = list(messages_payload)
         active_sys_prompt = sys_prompt
         if team_roles and leader_ranked:
-            # Gap #2: Leader decomposes request into custom individual subtasks per worker
-            yield _sse("thinking", {"provider": "supervisor", "model": leader_ranked[0].id, "stage": "Planning subtasks..."})
+            # Leader judges difficulty and splits request across 2..8 specialists adaptively
+            yield _sse("thinking", {"provider": "supervisor", "model": leader_ranked[0].id, "stage": "Judging difficulty & planning..."})
             assignments = await decompose_task_with_leader(
                 prompt_text,
                 team_roles,
@@ -1051,6 +1067,8 @@ async def stream_conversation(
                 adapters,
                 sf,
                 settings,
+                max_workers=max_squad_workers,
+                allow_full_squad=allow_full_squad,
             )
             leader_top = (leader_ranked[0].provider, leader_ranked[0].id)
             with sf() as adb:
@@ -1061,9 +1079,15 @@ async def stream_conversation(
                     mode=routing_mode_val,
                     role_overrides=ov_map,
                     leader_top=leader_top,
+                    max_workers=max_squad_workers,
                 )
             if len(team_plan) >= 2:
-                yield _sse("thinking", {"provider": "team", "model": "multi-agent", "stage": "Coordinating team..."})
+                stage_txt = (
+                    f"Coordinating full squad ({len(team_plan)} specialists)..."
+                    if len(team_plan) >= 5
+                    else f"Coordinating {len(team_plan)} specialists..."
+                )
+                yield _sse("thinking", {"provider": "team", "model": "multi-agent", "stage": stage_txt})
                 drafts = await run_team_drafts(
                     team_plan,
                     prompt_text,

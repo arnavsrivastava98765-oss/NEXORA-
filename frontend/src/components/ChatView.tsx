@@ -55,7 +55,7 @@ const PERF_MODES: Array<{
   {
     id: 'ultra',
     label: 'Ultra',
-    hint: 'Strongest leader model, 3-specialist team, expanded token budget',
+    hint: 'Strongest leader, adaptive full squad (up to all 8 bots), deep token budget',
     dot: '#fde68a',
     textColor: 'text-[#fefce8]',
     pillStyle: 'bg-[linear-gradient(135deg,#3b0764,#6d28d9)] shadow-[0_4px_18px_rgba(124,58,237,0.38)]',

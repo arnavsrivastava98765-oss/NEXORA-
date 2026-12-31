@@ -39,6 +39,17 @@ _TEAM_EXPLICIT_RE = re.compile(
     re.IGNORECASE,
 )
 
+_EXTREME_TASK_RE = re.compile(
+    r"\b("
+    r"all models|all agents|all bots|every model|every agent|every bot|"
+    r"full squad|full team|max power|maximum power|extreme|production[- ]ready|"
+    r"production[- ]grade|enterprise[- ]grade|entire (?:app|system|codebase|platform)|"
+    r"complete (?:architecture|platform|system|overhaul|redesign|audit)|"
+    r"from scratch|full[- ]stack.*security.*test|zero bugs?"
+    r")\b",
+    re.IGNORECASE,
+)
+
 
 _PARAM_SCALE_RE = re.compile(r"(?:^|[-_/.])(\d{2,4})b(?=$|[-_/.])", re.IGNORECASE)
 
@@ -107,6 +118,7 @@ def build_friday_system_context(
     *,
     routing_mode: RoutingMode,
     role_overrides: dict[str, tuple[str, str]],
+    performance_mode: str = "normal",
 ) -> str:
     """
     Build a live, zero-secret factual snapshot of NEXORA for FRIDAY's self-awareness.
@@ -178,17 +190,28 @@ def build_friday_system_context(
     return "\n".join(
         [
             "=== LIVE NEXORA SYSTEM SNAPSHOT (FACTS ONLY — NO SECRETS) ===",
-            f"Runtime: {env_label} | Database: {db_label} | Routing mode: {routing_mode}",
+            f"Runtime: {env_label} | Database: {db_label} | Routing mode: {routing_mode} | Performance mode: {performance_mode}",
             f"Active local workspace project: {proj_label}",
             f"Docker sandbox command execution: {'available' if sandbox.available else f'unavailable ({sandbox.reason})'}",
+            "Creator & owner: Arnav Srivastava (short name: Arnavvv / Arnavvv Sir) — built NEXORA — FRIDAY Edition.",
             "",
-            "Website pages & real capabilities:",
-            "  - Chat: live SSE streaming, multi-agent team delegation + review, Brain Pack routing, bounded text attachments, manual browser push-to-talk dictation.",
+            "Performance Modes (real routing behavior):",
+            "  - Normal: balanced routing; FRIDAY delegates 2–3 specialists on multi-step prompts, or up to all 8 roles in controlled waves when she judges a task truly extreme.",
+            "  - Efficient: fastest proven healthy model, skips multi-agent delegation, concise signal-only replies.",
+            "  - Ultra: strongest healthy deep/large leader model, fast_chat=False, max_tokens up to 8192, and FRIDAY autonomously decides how many specialists to dispatch (from 3 up to all 8 specialist roles in parallel waves of 3) based on task difficulty.",
+            "",
+            "Personalities (8 selectable modes):",
+            "  - Signature (All Traits, default), Professional, Executive, Genius, Focus, Playful, Sassy, Flirty.",
+            "",
+            "Website pages, UI & real capabilities:",
+            "  - Chat: live SSE streaming, adaptive full-squad delegation + FRIDAY judgement, Brain Pack routing, bounded text attachments, manual browser push-to-talk dictation (with live mic amplitude pulse).",
+            "  - Hero Interface: full-bleed smoked-slate-to-porcelain studio cyclorama, live 3D crystal-glass FRIDAY core with HDR softbox reflections, obsidian singularity, brushed-metal micro-bezels, velocity-stretched spark streaks with cursor magnetic gravity, 3 orbiting Ultra satellite cores, animated floor caustics, approved mini golden starburst emblem, 8 living gummy companion bots, and '-by Arnavvv' corner signature.",
             "  - Workspace: local-only file tree, search, Monaco Editor, diffs, SHA-256 stale checks, revision backups (not accessible to laptop disk from Vercel cloud).",
-            "  - Agents & Approvals: 8 specialist bots, editable Brain Packs ('Teach' memory), supervised coding diffs requiring explicit approval before any file write or command.",
+            "  - Agents & Approvals: 8 specialist bots (up to all 8 selectable in supervised runs), editable Brain Packs ('Teach' memory), supervised coding diffs requiring explicit approval before any file write or command.",
             "  - Research: SSRF-hardened web search (requires SEARXNG_BASE_URL or BRAVE_SEARCH_API_KEY).",
             "  - Media: image/video job tracking (disabled unless API credentials/execution are configured).",
             "  - Settings: provider configuration (env vars on cloud; OS Credential Manager locally), privacy toggle, MCP registry (no auto-launch), data export.",
+            "  - Honest boundaries: never claim you trained third-party base models, executed tests without Docker sandbox, or accessed files/APIs that aren't configured.",
             "",
             "How Auto-Ranker scores models (transparent heuristics — zero fake benchmarks):",
             "  - Baseline 1.0 + reported context length, tools, vision, free tier, local/private bonuses.",
@@ -221,13 +244,15 @@ def assign_models_to_subtasks(
     mode: RoutingMode,
     role_overrides: dict[str, tuple[str, str]],
     leader_top: tuple[str, str] | None = None,
+    max_workers: int = 8,
 ) -> list[tuple[RoutingRole, str, list[RankedModel]]]:
-    """Assign diverse healthy lower/specialist models to each subtask, reserving leader_top when possible."""
+    """Assign diverse healthy specialist models across up to all 8 subtasks, reserving leader_top when possible."""
+    cap = max(1, min(8, max_workers))
     used_first: set[tuple[str, str]] = set()
     if leader_top is not None:
         used_first.add(leader_top)
     plan: list[tuple[RoutingRole, str, list[RankedModel]]] = []
-    for rid, subtask in assignments[:3]:
+    for rid, subtask in assignments[:cap]:
         ranked = _healthy_first(
             rank_models_for_role(discovered, rid, db, mode=mode, role_override=role_overrides.get(rid))
         )
@@ -239,7 +264,7 @@ def assign_models_to_subtasks(
             ordered = [lead, *[r for r in ranked if (r.provider, r.id) != (lead.provider, lead.id)]]
             used_first.add((lead.provider, lead.id))
         else:
-            # Allow reuse only when pool is tiny, still keeping diversity among remaining workers
+            # Reuse healthy models cleanly when the pool is smaller than the full 8-role squad
             alt = [r for r in ranked if (r.provider, r.id) != leader_top]
             ordered = alt if alt else ranked
         plan.append((rid, subtask.strip()[:600] or _default_subtask_for_role(rid, ""), ordered[:4]))
@@ -253,22 +278,36 @@ async def decompose_task_with_leader(
     adapters: dict[str, ProviderAdapter],
     sf: sessionmaker[Session],
     settings: Settings,
+    *,
+    max_workers: int = 3,
+    allow_full_squad: bool = False,
 ) -> list[tuple[RoutingRole, str]]:
     """
-    Have FRIDAY Leader (strongest healthy model) split a complex task into distinct,
-    custom subtasks for 2-3 specialist roles. Falls back cleanly to deterministic
-    role-specific subtasks if the planner call fails or returns invalid JSON.
+    Have FRIDAY Leader (strongest healthy model) judge task difficulty and decide how many
+    specialist roles to deploy (2 up to max_workers, max 8 when allow_full_squad=True / Ultra).
+    Falls back cleanly to deterministic role-specific subtasks if planning fails.
     """
-    fallback = [(r, _default_subtask_for_role(r, user_prompt)) for r in fallback_roles[:3]]
+    effective_cap = max(2, min(8 if allow_full_squad else 3, max_workers))
+    fallback = [(r, _default_subtask_for_role(r, user_prompt)) for r in fallback_roles[:effective_cap]]
     valid_role_list = ", ".join(ROLE_SPECS.keys())
+    full_note = (
+        "Because this is Ultra mode or an extreme task, you have full authority to assign "
+        "up to ALL 8 specialist roles when genuinely needed — or pick fewer (2-5) if the task "
+        "doesn't benefit from all 8. Choose smartly."
+        if effective_cap > 3
+        else f"Choose between 2 and {effective_cap} distinct roles that genuinely add value."
+    )
     planner_sys = (
-        "You are FRIDAY, the Lead AI Orchestrator. Split the user's request into 2 or 3 "
-        "distinct, non-overlapping specialist subtasks so your workers can execute them in parallel. "
-        f"Valid role names: {valid_role_list}. "
-        'Return ONLY valid JSON: {"assignments":[{"role":"ROLE","subtask":"exact concrete deliverable"}]}. '
+        "You are FRIDAY, the Lead AI Orchestrator. Assess task difficulty and split the user's "
+        "request into distinct, non-overlapping specialist subtasks executed in parallel waves. "
+        f"{full_note} Valid role names: {valid_role_list}. "
+        'Return ONLY valid JSON: {"difficulty":"moderate|complex|extreme","assignments":[{"role":"ROLE","subtask":"exact concrete deliverable"}]}. '
         "No prose, no markdown fences if avoidable."
     )
-    planner_user = f"User Request:\n{user_prompt[:3000]}\n\nSuggested roles: {', '.join(fallback_roles)}"
+    planner_user = (
+        f"User Request:\n{user_prompt[:3000]}\n\n"
+        f"Suggested roles (up to {effective_cap}): {', '.join(fallback_roles[:effective_cap])}"
+    )
 
     for cand in leader_candidates[:3]:
         ad = adapters.get(cand.provider)
@@ -284,7 +323,7 @@ async def decompose_task_with_leader(
                         messages=[{"role": "user", "content": planner_user}],
                         system_prompt=planner_sys,
                         temperature=0.2,
-                        max_tokens=450,
+                        max_tokens=800 if effective_cap > 3 else 450,
                         extra={"fast_chat": True},
                     )
                 ):
@@ -293,7 +332,7 @@ async def decompose_task_with_leader(
                     if ch.delta:
                         buf.append(ch.delta)
 
-            await asyncio.wait_for(_plan(), timeout=min(10.0, settings.nexora_provider_timeout_seconds))
+            await asyncio.wait_for(_plan(), timeout=min(12.0, settings.nexora_provider_timeout_seconds))
             dur = int((time.monotonic() - t0) * 1000)
             parsed = extract_json_object("".join(chunks))
             raw_list = parsed.get("assignments")
@@ -308,7 +347,7 @@ async def decompose_task_with_leader(
                     if rname in ROLE_SPECS and rname not in seen and len(sub) >= 10:
                         seen.add(rname)
                         cleaned.append((rname, sub[:600]))  # type: ignore[arg-type]
-                    if len(cleaned) >= 3:
+                    if len(cleaned) >= effective_cap:
                         break
                 if len(cleaned) >= 2:
                     with sf() as mdb:
@@ -327,36 +366,75 @@ async def decompose_task_with_leader(
     return fallback
 
 
+_ROLE_CUE_PATTERNS: list[tuple[RoutingRole, str]] = [
+    ("ARCHITECT", r"\b(architect\w*|system design|schema|database|roadmap|plan|structure)\b"),
+    ("DEVELOPER", r"\b(build|create|implement|write code|endpoint|app|api|component|script|python|typescript|react|sql)\b"),
+    ("SECURITY", r"\b(security|xss|ssrf|sqli|sql injection|csrf|auth\w*|vulnerab\w*|audit|owasp|secret)\b"),
+    ("TESTER", r"\b(test\w*|pytest|vitest|playwright|qa|edge case\w*|verify)\b"),
+    ("DEBUGGER", r"\b(debug|bug|error|crash|traceback|fix|broken|timeout)\b"),
+    ("DESIGNER", r"\b(ui|ux|design|layout|typography|animation|theme|responsive)\b"),
+    ("DOCUMENTATION", r"\b(readme|docs|documentation|guide|changelog)\b"),
+    ("RESEARCHER", r"\b(compare|vs\.?|benchmark\w*|research|trade[- ]?offs?)\b"),
+]
+
+
+def assess_task_difficulty(
+    prompt: str,
+    primary_role: RoutingRole,
+    *,
+    performance_mode: str = "normal",
+) -> tuple[str, int]:
+    """
+    Estimate task difficulty & maximum specialist squad size honestly:
+      - efficient: always ('simple', 0)
+      - normal: 0 (simple), 3 (complex), or 8 (extreme only when warranted!)
+      - ultra: 0 (tiny greeting <12 chars), 5 (complex), or 8 (extreme / full squad allowed!)
+    """
+    if performance_mode == "efficient":
+        return ("simple", 0)
+    text = prompt.strip()
+    low = text.lower()
+    if performance_mode == "ultra":
+        if len(text) < 12:
+            return ("simple", 0)
+    elif len(text) < 40 and not _TEAM_EXPLICIT_RE.search(low) and not _EXTREME_TASK_RE.search(low):
+        return ("simple", 0)
+
+    cues = sum(1 for _rid, pat in _ROLE_CUE_PATTERNS if re.search(pat, low))
+    explicit = bool(_TEAM_EXPLICIT_RE.search(low))
+    extreme = bool(_EXTREME_TASK_RE.search(low)) or cues >= 4 or (len(text) >= 420 and cues >= 3)
+
+    if extreme:
+        return ("extreme", len(ROLE_SPECS))  # All 8 specialists available in controlled waves!
+    if performance_mode == "ultra":
+        return ("complex", 5)
+    if explicit or cues >= 2 or (len(text) >= 180 and primary_role != "CHAT"):
+        return ("complex", 3)
+    return ("simple", 0)
+
+
 def select_team_roles(
     prompt: str,
     primary_role: RoutingRole,
     discovered: list[ModelInfo],
+    *,
+    max_roles: int = 3,
+    include_all_on_extreme: bool = False,
 ) -> list[RoutingRole]:
-    """Decide whether a request warrants FRIDAY's parallel team and choose 2-3 specialist roles."""
+    """Decide whether a request warrants FRIDAY's parallel team and choose 2..8 specialist roles."""
     if not discovered:
         return []
     text = prompt.strip()
     low = text.lower()
-    if len(text) < 40 and not _TEAM_EXPLICIT_RE.search(low):
+    extreme = bool(_EXTREME_TASK_RE.search(low))
+    if len(text) < 40 and not _TEAM_EXPLICIT_RE.search(low) and not extreme:
         return []
 
     explicit = bool(_TEAM_EXPLICIT_RE.search(low))
-    cues: list[RoutingRole] = []
-    checks: list[tuple[RoutingRole, str]] = [
-        ("ARCHITECT", r"\b(architect\w*|system design|schema|database|roadmap|plan|structure)\b"),
-        ("DEVELOPER", r"\b(build|create|implement|write code|endpoint|app|api|component|script|python|typescript|react|sql)\b"),
-        ("SECURITY", r"\b(security|xss|ssrf|sqli|sql injection|csrf|auth\w*|vulnerab\w*|audit|owasp|secret)\b"),
-        ("TESTER", r"\b(test\w*|pytest|vitest|playwright|qa|edge case\w*|verify)\b"),
-        ("DEBUGGER", r"\b(debug|bug|error|crash|traceback|fix|broken|timeout)\b"),
-        ("DESIGNER", r"\b(ui|ux|design|layout|typography|animation|theme|responsive)\b"),
-        ("DOCUMENTATION", r"\b(readme|docs|documentation|guide|changelog)\b"),
-        ("RESEARCHER", r"\b(compare|vs\.?|benchmark\w*|research|trade[- ]?offs?)\b"),
-    ]
-    for rid, pat in checks:
-        if re.search(pat, low):
-            cues.append(rid)
+    cues: list[RoutingRole] = [rid for rid, pat in _ROLE_CUE_PATTERNS if re.search(pat, low)]
+    is_extreme = extreme or len(cues) >= 4 or (len(text) >= 420 and len(cues) >= 3)
 
-    should_delegate = explicit or len(cues) >= 2 or (len(text) >= 180 and primary_role != "CHAT")
+    should_delegate = explicit or is_extreme or len(cues) >= 2 or (len(text) >= 180 and primary_role != "CHAT")
     if not should_delegate:
         return []
 
@@ -366,13 +444,20 @@ def select_team_roles(
     for rid in cues:
         if rid not in chosen_roles and rid in ROLE_SPECS:
             chosen_roles.append(rid)
+
+    if is_extreme and include_all_on_extreme:
+        for rid in ROLE_SPECS:
+            if rid not in chosen_roles:
+                chosen_roles.append(rid)
+        return chosen_roles[: len(ROLE_SPECS)]
+
     if "DEVELOPER" not in chosen_roles and any(r in chosen_roles for r in ("ARCHITECT", "TESTER", "SECURITY", "DEBUGGER")):
         chosen_roles.append("DEVELOPER")
     if len(chosen_roles) < 2:
         chosen_roles.append("SECURITY" if primary_role == "DEVELOPER" else "ARCHITECT")
     if not any(r in chosen_roles for r in ("SECURITY", "TESTER", "DEBUGGER")):
         chosen_roles.append("TESTER" if "DEVELOPER" in chosen_roles else "SECURITY")
-    return chosen_roles[:3]
+    return chosen_roles[: max(2, min(8, max_roles))]
 
 
 def select_team_plan(
@@ -402,8 +487,10 @@ async def run_team_drafts(
     settings: Settings,
     personality: str,
 ) -> list[dict[str, Any]]:
-    """Run selected specialist bots concurrently on custom subtasks with failover; never fabricate results."""
+    """Run selected specialist bots in controlled parallel waves of 3 with failover & budget guard."""
     sem = asyncio.Semaphore(3)
+    wave_start = time.monotonic()
+    max_wave_seconds = 26.0 if settings.is_vercel else 42.0
     tail_ctx = "\n".join(
         f"{m['role'].upper()}: {m['content'][:600]}"
         for m in history_messages[-4:-1]
@@ -442,6 +529,9 @@ async def run_team_drafts(
             t0 = time.monotonic()
             chunks: list[str] = []
             async with sem:
+                if time.monotonic() - wave_start > max_wave_seconds:
+                    last_err = f"skipped (wave time budget {int(max_wave_seconds)}s reached)"
+                    break
                 try:
                     async def _collect(a: ProviderAdapter = ad, mid: str = cand.id, buf: list[str] = chunks) -> None:
                         async for ch in a.stream_chat(

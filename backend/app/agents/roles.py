@@ -263,7 +263,7 @@ async def run_supervised_task(
             logging.getLogger(__name__).warning("Model discovery skipped for %s: %s", _pid, exc)
             continue
 
-    valid_roles = [r.upper() for r in requested_roles if r.upper() in ROLE_SPECS][:4]
+    valid_roles = [r.upper() for r in requested_roles if r.upper() in ROLE_SPECS][:8]
     if not valid_roles:
         valid_roles = ["ARCHITECT", "DEVELOPER", "SECURITY", "TESTER"]
 
