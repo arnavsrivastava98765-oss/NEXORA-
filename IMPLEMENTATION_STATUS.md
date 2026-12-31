@@ -1,41 +1,38 @@
 # NEXORA — FRIDAY Edition · Implementation Status
 
-Updated with verified observed checks only.
+Updated with verified observed checks only (synced with `main` commit `34037b5`, CI passing green).
 
-## Environment Probe (2026-12-31)
-- Workspace: `C:\Users\arnav\OneDrive\PROJECT NEXORA`
-- Backend runtime: Python `3.13.18` via `uv 0.14.0` (locked in `backend/requirements.lock`)
-- Frontend runtime: Node `v24.20.0`, npm `11.19.0`, React `19`, Vite `6.4.6`, Tailwind CSS `v4`, Monaco Editor, Three.js WebGL shader core
-- Docker: **NOT installed** on this host → sandbox runner implemented cleanly and **fail-closed / unavailable**
-- Ollama: **NOT installed** on this host → adapter implemented with fast-fail (`2.5s`, `0` retries); live local Ollama unverified
-- Default mutable data dir: `%LOCALAPPDATA%\Nexora` (outside OneDrive sync to avoid SQLite WAL corruption)
-- GitHub Models note: retired by GitHub on July 30, 2026 (not added).
+## Runtime Architecture
+- **Frontend:** React 19, TypeScript (strict), Vite `6.4.6`, Tailwind CSS v4, Monaco Editor, Three.js WebGL2/GLSL cinema core, Framer Motion. Lazy-loaded routes + vendor chunk splitting (`403.78 kB` initial JS / `127.85 kB` gzip).
+- **Backend:** FastAPI, SQLAlchemy 2.0, Alembic (`0001_initial` → `0002_role_brain_packs` → `0003_owner_isolation` → `0004_ten_upgrades`), httpx, Pillow, cryptography (`Fernet`), `fpdf2`, BeautifulSoup4.
+- **Deploy & CI:** Vercel (`vercel.json` pinning `vite` + `fastapi` services) with GitHub `main` auto-deploy + GitHub Actions CI ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)).
 
-## Completed Stages
-- [x] **Stage 1:** Repo scaffold, FastAPI core, security boundary (`CORSMiddleware` outermost, `Host` port/userinfo check, `Origin` + `X-Nexora-CSRF` + optional Bearer auth, fail-closed public bind, rate limiting), secret store (`.env` + OS Credential Manager via `keyring`), redacting structured JSON logs (incl. `uvicorn.access`, `nvapi-`, `gsk_`), SQLAlchemy 2.0 + Alembic `0001_initial` & `0002_role_brain_packs`, health & session endpoints.
-- [x] **Stage 2:** FRIDAY conversations CRUD/search/delete/export, unified `Signature (All Traits)` default + 8 selectable personalities + saved user prefs, bounded validated text attachments, SSE streaming with cancel/thinking status/auto-failover (up to 5 ranked candidates in chat, 4 in roles)/honest `unknown` usage & hosted disclosure `409` gate (with `"Always allow"` toggle), **9 hardened provider adapters**: `nvidia` (recommended 1-key multi-model hub with non-chat filtering + `fast_chat` `enable_thinking: False` for tested families), `ollama` (loopback fast-fail), `openrouter` (fixed top-level PKCE `state` + API key), `groq`, `cloudflare` (Account ID validated), `openai`, `anthropic`, `gemini`, `custom_openai` (editable HTTPS Base URL stored non-secret in preferences). Transparent heuristic Auto-Ranker & Role Router with HTTP 404 (`-20`) & `ReadTimeout` (`-15`) demotion.
-- [x] **Stage 3:** Workspace root validation (rejects symlinks, NTFS junctions, sensitive dirs, data dir, filesystem root), file tree, safe text search, Monaco Editor tabs, SHA-256 stale-edit detection, atomic temp-file writes, revision history, inert sandboxed HTML preview (`sandbox="allow-scripts"`, no `allow-same-origin`), and 8-step Supervised Coding Agent with atomic single-use approval claiming + pre-validation + rollback on write failure.
-- [x] **Stage 4:** Hardened Docker sandbox runner (`os.walk(followlinks=False)`, junction/sensitive pruning, `--pull never`, `--name` cleanup on timeout, `--network none`, `--cap-drop ALL`, `--read-only`, `65534:65534`, single-use consumed approval, config-drift check, zero host fallback), FRIDAY supervisor + 8 distinct role agents with isolated DB sessions per concurrent coroutine, canonical NTFS-safe conflict detection, 429/transient auto-failover across top 4 ranked models, **chat-level deterministic specialist role routing (`select_chat_role`) with Specialist Brain Pack injection**, and **editable Specialist Brain Packs** (`custom_instructions`, golden `examples`, persistent `lessons` via `"Teach"` button in Agents UI).
-- [x] **Stage 5:** SSRF-hardened web research (off-loop DNS check, CGNAT/NAT64/IPv4-mapped IPv6 blocking, HTTPS-downgrade block, peer-IP re-check, SearXNG/Brave adapters, tied citations, Markdown + `fpdf2` PDF export), honestly gated media jobs (`disabled` / `not_implemented`), manual push-to-talk Web Speech API, read-only hardened Git inspection, GitHub repo lookup validation, Vercel/Netlify status honesty, explicit MCP registry (no auto-launch, secret-in-URL rejection).
-- [x] **Stage 6:** Porcelain & Graphite Studio theme (dark `#15171c` navigation rail + warm porcelain `#f4f3ef` lower stage with **full-bleed smoked-slate → porcelain cyclorama** behind the empty hero, `#ffffff` cards/composer, `#15171c` code islands & primary CTAs, `Bricolage Grotesque` + `Inter` + `JetBrains Mono` for code/commands), **full-cinema FRIDAY sculpture (`frontend/src/components/fridayCore/`)** (procedural `PMREMGenerator` HDR studio softbox reflections, physical crystal lens shell with Fresnel iridescent rim, raymarched HDR molten plasma core + obsidian singularity, 3 brushed-metal micro-bezels, 22 feathered plasma ribbons, `2,800` velocity-stretched motion-blur spark streaks with cursor magnetic gravity, `18k–42k` multi-shade glowing particles, manual-dictation `AnalyserNode` voice pulse reactivity, 3 orbiting Saturn-ringed `Ultra` specialist satellite cores, animated floor caustic light pool, alpha-preserving `HalfFloatType` dual-scale HDR bloom + ACES Filmic composite), approved mini golden starburst chat/sidebar emblem (`!isHero`, mode-tinted in chat), **real end-to-end `Normal` / `Efficient` / `Ultra` performance modes** (molten gold / cryo-sapphire / royal amethyst × Stark gold, persisted UI preference, `efficient` latency-prioritized single-model routing, `normal` balanced 0/2–3/8 adaptive escalation, `ultra` `max_tokens` up to `8192` + `fast_chat=False` + strongest leader pinning + **autonomous full-squad delegation up to ALL 8 specialist roles in controlled waves of 3** with wall-clock budget guard), complete live NEXORA self-knowledge snapshot (`build_friday_system_context`), creator identity (`Arnav Srivastava` / `Arnavvv Sir`) + subtle `-by Arnavvv` signature, 6-layer collectible 3D gummy-glass `<JellyOrb />` companions, origin-aware frosted Model Picker popover, and quiet first-person FRIDAY answers.
-- [x] **Stage 7 (Cloud Deploy & Visitor Isolation):** Deployed on Vercel (`vercel.json` pinning `vite` + `fastapi` services) with GitHub `main` auto-deploy, `POSTGRES_URL`/`DATABASE_URL` → `postgresql+psycopg://` normalization, ephemeral `/tmp/nexora` SQLite fallback, cloud-aware Settings UI, optional `NEXORA_AUTH_TOKEN` Access Gate, and **per-browser private data isolation** (`HttpOnly; SameSite=Lax; Secure` `nexora_visitor_id` cookie in cloud + Alembic `0003_owner_isolation` + idempotent `ensure_owner_columns()` auto-upgrade on cold start — scoping conversations, messages, search, attachments, streams, web research, media jobs, data export, and purge strictly per browser; cross-visitor IDs return `404`).
+## Completed Stages (All Code Complete)
+- [x] **Core Security & Providers:** Security boundary (`CORSMiddleware` outermost, `Host`/`Origin`/`X-Nexora-CSRF`/optional Bearer auth, rate limits, secret redaction), 9 provider adapters (`nvidia`, `openrouter`, `groq`, `cloudflare`, `openai`, `anthropic`, `gemini`, `custom_openai`, `ollama`), per-browser `nexora_visitor_id` cookie isolation.
+- [x] **Workspace & Supervised Agents:** Local-only Workspace IDE (Monaco, SHA-256 stale checks, atomic writes, revision backups), 8 specialist roles + editable Brain Packs (`Teach`), approval-gated diffs, hardened fail-closed Docker sandbox runner.
+- [x] **FRIDAY 3D Core & Performance (`2a2754f`, `0d6f5bb`):** Full-bleed smoked-slate → porcelain cyclorama, raymarched HDR plasma core, crystal softboxes, velocity streaks, caustics, 3 orbiting `Ultra` satellites, approved mini starburst emblem, 8 gummy-glass companion orbs, `-by Arnavvv` signature, DPR caps (`1.25` / `1.5`), `visibilitychange` + `IntersectionObserver` pause, and 24-frame adaptive FPS eco governor.
+- [x] **Personality & Voice Accuracy (`85f37e8`):** All 8 personality modes sharpened with short-reply pacing (`1–3` crisp sentences or tight code/bullets), zero facial reactions/roleplay emotes, recency `ACTIVE VOICE REMINDER`, and `Ultra` mode concise guard.
+- [x] **All 10 Platform Upgrades (`1f5fa9e`, `43e25b2`, `34037b5`):**
+  1. **GitHub Actions CI** — `ruff`, `alembic upgrade head`, `pytest`, `typecheck`, `vitest`, `vite build` (green on `main`).
+  2. **Live Artifact Canvas** — sandboxed HTML/SVG iframe (`sandbox="allow-scripts"`, no `allow-same-origin`), offline Mermaid flowchart renderer, code view, copy, download, reload, desktop/mobile toggle.
+  3. **Two-Way Live Voice** — `useFridayVoice` browser TTS synced to FRIDAY core amplitude pulse + auto-speak toggle.
+  4. **Optional `View work` Squad Timeline** — structured `squad_event` SSE stream + persisted `work_trace_json`.
+  5. **Vision / Screenshot Input** — upload, drag-and-drop, and `Ctrl+V` paste (`PNG`/`JPEG`/`WebP`, ≤ 4 MB, Pillow verified), auto-routed to vision models across OpenAI-compatible, Anthropic, and Gemini.
+  6. **Measured Model Benchmark** — 4 deterministic live evals (`Strict JSON`, `Logic Trap`, `Python AST`, `Instruction Follow`) feeding directly into `model_ranker.py`.
+  7. **In-Chat Tool Calling** — bounded read-only loop (`memory_recall`, SSRF-safe `web_search` when keyed, local `workspace_list`/`workspace_read`, `mcp_list_tools`).
+  8. **Hybrid Persistent Memory & RAG** — owner-isolated CRUD, `"Remember that..."` auto-capture, auto-embeddings (`OpenAI` → `Gemini` → `NVIDIA NIM`) with seamless TF-IDF cosine fallback.
+  9. **Cloud Code Sandbox** — fail-closed E2B full REST lifecycle (`create → POST /execute → DELETE`) + custom HTTPS runner (`CLOUD_SANDBOX_URL`), zero host shell fallback.
+  10. **Optional Accounts & Encrypted BYOK Vault** — guest flow preserved; optional `scrypt` + HMAC signed session cookies; Fernet AEAD per-user encrypted secrets injected via request-scoped `ContextVar` (`use_request_secrets`) into chat, discovery (cache-bypassed), benchmarks, and embeddings.
 
 ## Verified Checks (Actual Observed Outcomes)
-- `alembic upgrade head` (temp SQLite DB): **exit 0** (`0001_initial` → `0002_role_brain_packs` → `0003_owner_isolation`)
-- `ruff check --ignore E501,S104,S105,S106,S108 app tests`: **exit 0** (`All checks passed!`)
-- `pytest -q`: **44 passed, 1 warning** (`3.11s`, incl. `test_visitor_isolation.py`, `test_adaptive_difficulty_and_full_8_role_squad`, `test_chat_stream_request_performance_modes`, `test_orchestrator.py`, `test_nvidia_and_brain_packs.py`, and `test_security_regressions.py`)
-- `npm test` (Vitest): **2 passed** (`3.31s`, `MarkdownView` XSS sanitization + accessible `JellyOrb` & `FridayAvatar`)
-- `npm run build` (`tsc -b && vite build`): **exit 0** (`dist/index.html` 2.00 kB, CSS 43.61 kB, JS 1,140.05 kB, `4.83s`)
-- **Headless Chromium visual verification (`2026-12-31`):** Verified full-bleed cyclorama `1440×900` Chat Home across `Normal`, `Efficient`, and `Ultra` (plus 2× close-up crops showing crystal softbox reflections, obsidian singularity, velocity-stretched spark streaks, floor caustics, and 3 orbiting `Ultra` satellite cores), `390×844` mobile layout (`overflowX: false`, full hero + composer + `4×2` jelly shelf above the fold, crisp daylight text contrast), and `consoleIssues: 0`.
-- **Live NVIDIA NIM end-to-end checks** (against real user key in Windows Credential Manager; 8 of 16 filtered chat models responded live in `706–2425 ms`):
-  - Casual chat (`ROLE=CHAT`, `poolside/laguna-xs-2.1`): `HTTP 200`, `TTFT=1853 ms`, `TOTAL=2194 ms`, `DONE=complete`
-  - Security chat (`ROLE=SECURITY`, `nvidia/nemotron-3.5-super-vl-120b-a12b`, `fast_chat=True`): `HTTP 200`, `TTFT=1774 ms`, `TOTAL=3649 ms`, `DONE=complete`
-- **Adversarial Security Critic audit (earlier pass):** All 7 blockers and critical majors fixed with 8 targeted regression tests.
+- **GitHub Actions CI (`34037b5`):** **GREEN** — Backend (`ruff`, `alembic upgrade head`, `pytest`) + Frontend (`typecheck`, `vitest`, `vite build`).
+- **Frontend local checks:** `tsc --noEmit` exit `0`, `vitest run` `2` files / `4` tests passed (incl. `ArtifactCanvas.test.tsx`), `vite build` exit `0` (`403.78 kB` initial JS / `127.85 kB` gzip).
+- **Backend local checks:** `ruff check --ignore E501,S104,S105,S106,S108 app tests alembic/versions/0004_ten_upgrades.py` → `All checks passed!`, `py_compile` exit `0`, `PERSONA_CHECK_OK=8/8`, `BENCH_GRADERS_OK=4/4`, `MEMORY_CUE_OK=2/2`, `AUTH_SCRYPT_OK=2/2`, `CTXVAR_OVERRIDE_OK`.
+- **Headless Chromium visual checks:** `consoleIssues: 0`, `overflowX: false` (`scrollW: 390`), verified across desktop `1440×900` (`Normal`, `Efficient`, `Ultra`, `Agents`, `Settings`) and mobile `390×844`.
 
-## Still Requiring User Credentials / External Services
-- Cloud models (zero downloads): add your own free **NVIDIA NIM** key (`build.nvidia.com`, no credit card) in **Settings → NVIDIA NIM → Save & Discover**. Optional backups: **GroqCloud**, **Google Gemini**, **Cloudflare Workers AI**, or **OpenRouter**.
-- Local chat (optional): install **Ollama** and pull a model.
-- Safe sandboxed execution: install **Docker Desktop (WSL2)** and set `NEXORA_SANDBOX_ENABLED=true`, or run tests in GitHub Actions CI.
-- Web research: set `SEARXNG_BASE_URL` or `BRAVE_SEARCH_API_KEY` (Brave requires a card for its monthly free credit).
-- Media generation execution (`image`/`video`), GitHub write/PR/push actions, and Vercel/Netlify deployment execution: currently marked `disabled` / `not_configured` / `not_implemented` honestly.
-- Optional PostgreSQL: install `.[postgres]` and set `NEXORA_DATABASE_URL`.
+## Optional External Services (User-Supplied Env Vars on Vercel)
+- **Permanent cloud persistence:** attach free Neon/Supabase Postgres (`POSTGRES_URL` / `DATABASE_URL`) in Vercel Storage.
+- **Cross-device login & BYOK vault:** set `NEXORA_KEY_SECRET` (16–32+ random chars).
+- **Live web search:** set `BRAVE_SEARCH_API_KEY` or `SEARXNG_BASE_URL`.
+- **Live cloud code runner:** set `E2B_API_KEY` (or `CLOUD_SANDBOX_URL` + `CLOUD_SANDBOX_API_KEY`).
+- **Media image/video generation execution:** honestly marked `disabled` / `not_implemented`.

@@ -1,77 +1,85 @@
 # NEXORA — FRIDAY Edition
 
-A local-first, privacy-focused AI assistant and supervised development workspace built with **FastAPI + SQLAlchemy + Alembic** on the backend and **React + TypeScript + Vite + Tailwind CSS v4 + Monaco Editor** on the frontend.
+[![NEXORA CI](https://github.com/arnavsrivastava98765-oss/NEXORA-/actions/workflows/ci.yml/badge.svg)](https://github.com/arnavsrivastava98765-oss/NEXORA-/actions/workflows/ci.yml)
 
-## Quick Start (Windows PowerShell)
+A cloud-ready, privacy-first **multi-agent AI command center and supervised workspace** created by **Arnav Srivastava (`Arnavvv`)**. One leader AI (**FRIDAY**) commands a ranked pool of connected models and **8 specialist bots** in controlled parallel waves — paired with a real-time **WebGL2/GLSL cinema sculpture**, **Live Artifact Canvas**, **two-way voice**, **vision uploads**, **measured model benchmarking**, **hybrid Memory/RAG**, and **strict security isolation**.
 
-### 1. Backend (Python 3.13 via `uv`)
+## Architecture
+
+```mermaid
+flowchart LR
+    U["User Browser (React 19 + WebGL2 + Artifact Canvas)"] -->|HTTPS + HttpOnly Cookie + CSRF| API["FastAPI Backend (Vercel / Local)"]
+    API --> AUTH["Guest Cookie / scrypt Accounts + Fernet BYOK ContextVar"]
+    API --> TOOLS["Bounded Chat Tools (Memory RAG, Web Search, Workspace, MCP)"]
+    API --> ORCH["FRIDAY Orchestrator (Normal / Efficient / Ultra)"]
+    ORCH --> BENCH["Measured 4-Task Model Ranker"]
+    ORCH --> SQUAD["8 Specialist Bots (Waves of 3 + Brain Packs)"]
+    SQUAD --> PROV["9 Provider Adapters (NVIDIA, OpenRouter, Groq, Gemini, OpenAI, Anthropic, Cloudflare, Custom, Ollama)"]
+    API --> DB[("PostgreSQL / SQLite (Alembic 0001–0004)")]
+    API --> SBX["Fail-Closed Sandbox (E2B / Custom Cloud / Docker)"]
+```
+
+## Key Features
+
+- **FRIDAY Multi-Agent Orchestration**
+  - **Real `Normal` / `Efficient` / `Ultra` modes** with adaptive difficulty scaling: `Efficient` picks the fastest healthy model for crisp single-pass replies; `Normal` dispatches 2–3 specialists when helpful; `Ultra` pins the strongest deep/large leader and authorizes up to **all 8 specialist roles** in controlled waves of 3 with wall-clock budget guards.
+  - **8 Specialist Bots** (`Architect`, `Developer`, `Debugger`, `Researcher`, `Security`, `Tester`, `Designer`, `Documentation`) with editable **Brain Packs** (`Teach` lessons persisted per role).
+  - **Optional `View work` timeline:** replies stay clean and direct (no noisy model badges, no facial reaction emotes), with a collapsible **`View work`** pill whenever tools or specialists run.
+- **Measured Model Leaderboard**
+  - Runs a deterministic 4-task suite (**Strict JSON**, **Logic Trap**, **Python AST**, **Instruction Follow**) across connected models, recording real pass rate, TTFT, and latency directly into the model ranker.
+- **Live Artifact Canvas**
+  - Slide-over studio panel beside Chat with sandboxed HTML/SVG previews (`sandbox="allow-scripts"`, no `allow-same-origin`), offline zero-dependency Mermaid flowchart rendering, source code view, copy, download, reload, and desktop/mobile preview toggle.
+- **Two-Way Live Voice & Vision**
+  - Built-in browser speech recognition + personality-tuned speech synthesis (`useFridayVoice`) pulsing the 3D crystal core live — zero downloads or extra keys required.
+  - Paperclip, drag-and-drop, and `Ctrl+V` screenshot paste (`PNG`/`JPEG`/`WebP`, ≤ 4 MB, Pillow magic-byte verified), auto-routed to vision-capable models across OpenAI-compatible, Anthropic, and Gemini APIs.
+- **Hybrid Persistent Memory & RAG**
+  - Owner-isolated memories with `"Remember that..."` auto-capture, CRUD UI in **Settings**, and hybrid **dense vector cosine + TF-IDF** retrieval (auto-generates embeddings via OpenAI, Gemini, or NVIDIA NIM when available; falls back cleanly to TF-IDF).
+- **Porcelain & Graphite Studio UI**
+  - Full-bleed cyclorama stage with custom raymarched WebGL2/GLSL **FRIDAY sculpture** (softbox crystal reflections, obsidian singularity, velocity-stretched spark streaks, floor caustics, 3 orbiting `Ultra` satellites), DPR caps, tab/visibility pausing, and a rolling 24-frame adaptive FPS eco governor.
+  - Lazy-loaded routes + vendor chunk splitting (`403.78 kB` initial JS / `127.85 kB` gzip).
+- **Supervised Workspace & Fail-Closed Sandboxes**
+  - Local Monaco Editor IDE with SHA-256 stale-edit detection, atomic temp-file writes, revision backups, and explicit single-use approval gates for diffs and commands.
+  - Cloud code sandbox adapter (`E2B_API_KEY` full REST lifecycle `create → execute → delete`, or `CLOUD_SANDBOX_URL`) + local hardened Docker sandbox (`--network none`, `--cap-drop ALL`, `--read-only`, zero host shell fallback).
+- **Security & Per-Browser Isolation**
+  - Random 128-bit `nexora_visitor_id` cookie (`HttpOnly; SameSite=Lax; Secure`) isolates chats, searches, attachments, memories, research, and exports per browser in cloud mode.
+  - Optional `scrypt` + HMAC signed accounts and **Fernet AEAD** encrypted per-user BYOK API keys injected via request-scoped `ContextVar` (never mutating `os.environ` or leaking across users).
+  - Strict Host, Origin, CSRF, rate-limit, SSRF, DOMPurify, and secret-redaction guards across the API and logger.
+
+## Cloud Deploy (Vercel — Zero Downloads)
+
+Push to `main` to trigger **GitHub Actions CI** and **Vercel** auto-deploy (`vercel.json` pins `frontend` Vite + `backend` FastAPI services).
+
+| Env Variable | Purpose | Required? |
+| :--- | :--- | :--- |
+| `NVIDIA_API_KEY` | Free 1-key multi-model hub (`build.nvidia.com`, no card) — unlocks chat, vision, benchmarks & embeddings | Recommended |
+| `POSTGRES_URL` / `DATABASE_URL` | Attach free Neon/Supabase Postgres in Vercel Storage for permanent cloud chats, memory & accounts | Recommended |
+| `NEXORA_KEY_SECRET` | 16–32+ random chars enabling signed cross-device sessions & encrypted Fernet BYOK vault | Optional |
+| `BRAVE_SEARCH_API_KEY` or `SEARXNG_BASE_URL` | Turns on SSRF-hardened live web search in Chat & Research | Optional |
+| `E2B_API_KEY` *(or `CLOUD_SANDBOX_URL` + `CLOUD_SANDBOX_API_KEY`)* | Enables isolated cloud Python/JS code execution | Optional |
+| `GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `CLOUDFLARE_API_TOKEN` | Additional connected providers | Optional |
+
+## Local Development (Optional)
+
 ```powershell
+# Backend (Python 3.13 via uv)
 cd backend
 uv venv --python 3.13 .venv
 uv pip install --python .venv\Scripts\python.exe -e ".[dev]"
 .venv\Scripts\alembic.exe upgrade head
 .venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8000
-```
 
-### 2. Frontend (React + Vite + Monaco)
-```powershell
+# Frontend (React 19 + Vite)
 cd frontend
 npm install
 npm run dev
 ```
 
-Or launch both in loopback dev windows via:
-```powershell
-.\start-nexora.ps1
-```
+Or run `.\start-nexora.ps1`. Mutable local SQLite files and backups default to `%LOCALAPPDATA%\Nexora` (outside OneDrive sync). See [`.env.example`](./.env.example) for all options.
 
-Open **http://127.0.0.1:5173**. By default, mutable SQLite data and file-revision backups live in **`%LOCALAPPDATA%\Nexora`** (outside OneDrive sync to prevent WAL corruption).
+## Verification & Honest Limits
 
-## Connecting Models (Zero-Mess Defaults)
+GitHub Actions CI ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)) runs `ruff`, `alembic upgrade head`, `pytest`, `tsc --noEmit`, `vitest`, and `vite build` on every push to `main`.
 
-1. **NVIDIA NIM (recommended · 1 free key, zero downloads, no credit card):**
-   - Get a free key at [build.nvidia.com](https://build.nvidia.com), open **Settings → NVIDIA NIM**, paste the key, and click **Save & Discover**.
-   - Stored in **Windows Credential Manager** (never SQLite or browser storage). One key unlocks Llama, DeepSeek, Mistral, Gemma, Qwen, and Nemotron models; non-chat utility models are filtered out automatically, `fast_chat` disables hidden reasoning tokens on interactive chat turns for sub-second–2s replies, and HTTP 404 / `ReadTimeout` models drop to the bottom automatically.
-2. **Additional Cloud Providers (optional, zero downloads):**
-   - **GroqCloud**, **Google Gemini**, **Cloudflare Workers AI** (10k free Neurons/day, with Account ID), **OpenRouter** (OAuth PKCE or API key), **OpenAI**, **Anthropic**, or any **Custom HTTPS OpenAI-compatible Base URL** configurable right in Settings.
-3. **Ollama (optional · 100% local, offline, no keys):**
-   - Install Ollama from [ollama.com](https://ollama.com), pull a model (e.g. `ollama pull qwen2.5-coder:7b`), then click **Settings → Ollama → Discover**.
+- **Honest boundaries:** Media image/video generation execution remains intentionally disabled until wired; live web search and cloud code execution stay fail-closed until their optional env vars are set; local Workspace disk browsing is disabled on Vercel serverless.
 
-### Smart Role Router, Auto-Failover & Specialist Brain Packs
-FRIDAY automatically routes each chat turn to the best specialist bot (`CHAT`, `ARCHITECT`, `DEVELOPER`, `DEBUGGER`, `RESEARCHER`, `SECURITY`, `TESTER`, `DESIGNER`, `DOCUMENTATION`) and #1 live ranked model, injecting that bot's locally saved **Specialist Brain Pack** (`custom_instructions`, golden `examples`, persistent `lessons` via the **Teach** button in **Agents**). Chat streams fail over across up to 5 ranked candidates and supervised role runs fail over across up to 4 on `429`/timeout errors. Ranking uses **only observable signals** (reported metadata, filter mode, real observed success rate/latency, and ID tier suffixes) — never fabricated benchmark scores.
-
-## Safe Command Sandbox (Docker Required)
-Command execution is **disabled by default** (`NEXORA_SANDBOX_ENABLED=false`) and **never falls back to host shell execution**. To enable isolated testing/builds:
-1. Install Docker Desktop (WSL2).
-2. Set `NEXORA_SANDBOX_ENABLED=true` in `.env`.
-3. Every command still requires explicit user approval and runs on a **staged read-only copy** with `--network none`, `--cap-drop ALL`, `--security-opt no-new-privileges`, non-root `65534:65534`, PID/CPU/memory/timeout/output limits.
-
-## Optional Integrations & Environment Variables
-Copy `.env.example` to `.env` (never commit `.env`). Supported optional settings:
-- **Web Research:** `SEARXNG_BASE_URL` or `BRAVE_SEARCH_API_KEY` (SSRF-hardened; exports Markdown & PDF via `fpdf2`).
-- **Media Generation:** `OPENAI_API_KEY` (`OPENAI_IMAGE_MODEL`), or `VIDEO_PROVIDER_ENDPOINT` + `VIDEO_PROVIDER_API_KEY`.
-- **GitHub / Deploy:** `GITHUB_TOKEN`, `VERCEL_TOKEN`, `NETLIFY_TOKEN` (least-privilege server-side tokens only).
-- **MCP Registry:** `NEXORA_MCP_SERVERS_JSON` (explicit descriptors only; never auto-launched).
-- **PostgreSQL (optional):** `NEXORA_DATABASE_URL=postgresql+psycopg://user:pass@localhost/nexora` (install `.[postgres]`).
-
-## Running Tests & Checks
-```powershell
-# Backend
-cd backend
-.venv\Scripts\pytest.exe -v
-.venv\Scripts\ruff.exe check app tests
-.venv\Scripts\alembic.exe upgrade head
-
-# Frontend
-cd frontend
-npm test
-npm run build
-```
-
-## Backup & Troubleshooting
-- **Backup local DB/revisions:** back up `%LOCALAPPDATA%\Nexora\nexora.db` or use **Settings → Export JSON** (exports never contain API secrets).
-- **Stale-edit 409 error:** a file changed on disk after opening; reload the file before saving or approving agent edits.
-- **Hosted-provider 409 prompt:** expected privacy gate before sending messages, attachments, or workspace files off your PC.
-- **Public bind refusal:** intentional fail-closed guard — `NEXORA_HOST=0.0.0.0` requires `NEXORA_ALLOW_PUBLIC_BIND=true` and `NEXORA_AUTH_TOKEN` (≥ 24 chars).
-
-See [SECURITY.md](./SECURITY.md) for the full threat model and known limitations, and [IMPLEMENTATION_STATUS.md](./IMPLEMENTATION_STATUS.md) for verified build status.
+See [SECURITY.md](./SECURITY.md) for the threat model and [IMPLEMENTATION_STATUS.md](./IMPLEMENTATION_STATUS.md) for detailed status.
