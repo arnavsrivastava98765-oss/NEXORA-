@@ -84,11 +84,14 @@ from app.services.model_ranker import (
     record_model_outcome,
 )
 from app.services.orchestrator import (
+    assign_models_to_subtasks,
     build_friday_system_context,
+    decompose_task_with_leader,
     format_team_brief_for_supervisor,
     run_team_drafts,
     sanitize_role_overrides,
-    select_team_plan,
+    select_leader_candidates,
+    select_team_roles,
 )
 from app.services.personalities import PERSONALITIES, build_system_prompt
 from app.services.sandbox import (
@@ -949,24 +952,24 @@ async def stream_conversation(
         role_directive=full_role_directive,
     )
 
-    # Automatically assemble a parallel specialist team for complex/delegated tasks (hosted-consented only)
-    team_plan = []
+    # Automatically assemble a parallel specialist team led by FRIDAY's STRONGEST healthy model
+    team_roles: list[RoutingRole] = []
+    leader_ranked = []
     if target_provider == "auto" or target_model == "auto":
-        team_plan = select_team_plan(
-            body.content,
-            routed_role,
-            discovered,
-            db,
-            mode=body.routing_mode,
-            role_overrides=ov_map,
-        )
-        if team_plan and require_confirm and not body.confirm_hosted_transfer:
-            # Keep only local models if hosted transfer isn't confirmed
-            team_plan = []
+        team_roles = select_team_roles(body.content, routed_role, discovered)
+        if team_roles and require_confirm and not body.confirm_hosted_transfer:
+            team_roles = []
+        if team_roles:
+            leader_ranked = select_leader_candidates(
+                discovered, db, mode=body.routing_mode, role_overrides=ov_map
+            )
+            # Pin final FRIDAY Supervisor to the strongest healthy deep model (Gap #1!)
+            candidates = [(r.provider, r.id, r.local) for r in leader_ranked]
 
     user_msg_id = user_msg.id
     conv_title = conv.title
     prompt_text = body.content
+    routing_mode_val = body.routing_mode
     # Release request session cleanly before long-lived SSE stream starts
     db.close()
 
@@ -989,20 +992,41 @@ async def stream_conversation(
 
         active_messages = list(messages_payload)
         active_sys_prompt = sys_prompt
-        if team_plan:
-            yield _sse("thinking", {"provider": "team", "model": "multi-agent", "stage": "Coordinating team..."})
-            drafts = await run_team_drafts(
-                team_plan,
+        if team_roles and leader_ranked:
+            # Gap #2: Leader decomposes request into custom individual subtasks per worker
+            yield _sse("thinking", {"provider": "supervisor", "model": leader_ranked[0].id, "stage": "Planning subtasks..."})
+            assignments = await decompose_task_with_leader(
                 prompt_text,
-                messages_payload,
+                team_roles,
+                leader_ranked,
                 adapters,
                 sf,
                 settings,
-                resolved_personality,
             )
-            if any(d["status"] == "complete" for d in drafts):
-                active_sys_prompt = active_sys_prompt + "\n\n" + format_team_brief_for_supervisor(drafts)
-                yield _sse("thinking", {"provider": "supervisor", "model": "friday", "stage": "Reviewing & finalizing..."})
+            leader_top = (leader_ranked[0].provider, leader_ranked[0].id)
+            with sf() as adb:
+                team_plan = assign_models_to_subtasks(
+                    assignments,
+                    discovered,
+                    adb,
+                    mode=routing_mode_val,
+                    role_overrides=ov_map,
+                    leader_top=leader_top,
+                )
+            if len(team_plan) >= 2:
+                yield _sse("thinking", {"provider": "team", "model": "multi-agent", "stage": "Coordinating team..."})
+                drafts = await run_team_drafts(
+                    team_plan,
+                    prompt_text,
+                    messages_payload,
+                    adapters,
+                    sf,
+                    settings,
+                    resolved_personality,
+                )
+                if any(d["status"] == "complete" for d in drafts):
+                    active_sys_prompt = active_sys_prompt + "\n\n" + format_team_brief_for_supervisor(drafts)
+                    yield _sse("thinking", {"provider": "supervisor", "model": leader_ranked[0].id, "stage": "Judging & finalizing..."})
 
         for idx, (pid, mid, is_local) in enumerate(candidates):
             if not is_local and require_confirm and not body.confirm_hosted_transfer:
