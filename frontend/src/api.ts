@@ -67,7 +67,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
 export interface StreamCallbacks {
   onUserSaved?: (data: { message_id: string; title: string }) => void;
   onMeta?: (data: { provider: string; model: string; hosted: boolean; personality: string; role_agent?: string }) => void;
-  onThinking?: (data: { provider: string; model: string }) => void;
+  onThinking?: (data: { provider: string; model: string; stage?: string }) => void;
   onFallback?: (data: { provider: string; model: string; reason: string }) => void;
   onDelta?: (text: string) => void;
   onError?: (message: string) => void;

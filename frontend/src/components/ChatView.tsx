@@ -62,7 +62,7 @@ export function ChatView({
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
   const [streamDraft, setStreamDraft] = useState('');
-  const [streamPhase, setStreamPhase] = useState<'thinking' | 'reasoning' | 'writing'>('thinking');
+  const [streamPhase, setStreamPhase] = useState<string>('Thinking...');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [disclosure, setDisclosure] = useState<{
     provider: string;
@@ -165,7 +165,7 @@ export function ChatView({
     if (!textOverride) setInput('');
     setStreaming(true);
     setStreamDraft('');
-    setStreamPhase('thinking');
+    setStreamPhase('Thinking...');
 
     const ac = new AbortController();
     abortRef.current = ac;
@@ -183,9 +183,9 @@ export function ChatView({
         },
         ac.signal,
         {
-          onMeta: () => setStreamPhase('thinking'),
-          onThinking: () => setStreamPhase('reasoning'),
-          onDelta: (d) => { setStreamPhase('writing'); setStreamDraft((prev) => prev + d); },
+          onMeta: () => setStreamPhase((p) => (p === 'Reviewing & finalizing...' ? p : 'Thinking...')),
+          onThinking: (t) => setStreamPhase(t.stage || 'Reasoning...'),
+          onDelta: (d) => { setStreamPhase(''); setStreamDraft((prev) => prev + d); },
           onHostedDisclosure: (detail) => {
             setActive((prev) =>
               prev ? { ...prev, messages: prev.messages.filter((m) => m.id !== optimisticUser.id) } : prev
@@ -621,7 +621,7 @@ export function ChatView({
                         <MarkdownView content={streamDraft} />
                       ) : (
                         <span className="text-sm text-[var(--ink-muted)]">
-                          {streamPhase === 'reasoning' ? 'Reasoning...' : 'Thinking...'}
+                          {streamPhase || 'Thinking...'}
                         </span>
                       )}
                     </div>

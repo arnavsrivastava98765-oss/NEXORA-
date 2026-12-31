@@ -83,6 +83,13 @@ from app.services.model_ranker import (
     rank_models_for_role,
     record_model_outcome,
 )
+from app.services.orchestrator import (
+    build_friday_system_context,
+    format_team_brief_for_supervisor,
+    run_team_drafts,
+    sanitize_role_overrides,
+    select_team_plan,
+)
 from app.services.personalities import PERSONALITIES, build_system_prompt
 from app.services.sandbox import (
     ALLOWED_SANDBOX_ACTIONS,
@@ -849,22 +856,24 @@ async def stream_conversation(
     user_text = body.content + (f"\n\n{att_block}" if att_block else "")
     messages_payload.append({"role": "user", "content": user_text})
 
-    # Resolve specialist role & Auto-Ranked model candidates
+    # Discover ALL models across ALL configured providers so FRIDAY has full live access
     routed_role: RoutingRole = select_chat_role(body.content)
+    discovered: list[ModelInfo] = []
+    for _pid, ad in adapters.items():
+        st = ad.status()
+        if not st.configured:
+            continue
+        models, _ = await _discover_for_provider(ad, force=False)
+        discovered.extend(models)
+
+    raw_overrides = _get_pref(db, "role_overrides", {})
+    ov_map = sanitize_role_overrides(raw_overrides)
     candidates: list[tuple[str, str, bool]] = []  # (provider, model, local)
     if target_provider == "auto" or target_model == "auto":
-        discovered: list[ModelInfo] = []
-        for _pid, ad in adapters.items():
-            st = ad.status()
-            if not st.configured:
-                continue
-            models, _ = await _discover_for_provider(ad, force=False)
-            discovered.extend(models)
-        overrides = _get_pref(db, "role_overrides", {})
-        raw_ov = overrides.get(routed_role) or overrides.get("CHAT")
-        ov = (str(raw_ov[0]), str(raw_ov[1])) if isinstance(raw_ov, list) and len(raw_ov) == 2 else None
+        ov = ov_map.get(routed_role) or ov_map.get("CHAT")
         ranked = rank_models_for_role(discovered, routed_role, db, mode=body.routing_mode, role_override=ov)
-        candidates = [(r.provider, r.id, r.local) for r in ranked[:5]]
+        # Full pool access (no arbitrary 5-model cap!)
+        candidates = [(r.provider, r.id, r.local) for r in ranked]
     else:
         ad = adapters.get(target_provider)  # type: ignore[arg-type]
         if not ad:
@@ -914,16 +923,50 @@ async def stream_conversation(
         base_chat_dir = (
             f"Internal focus area: {spec.label} — {spec.tagline}. "
             "Respond seamlessly as FRIDAY in clean Markdown (do NOT wrap replies in raw JSON unless requested, "
-            "and do NOT announce which model, provider, or internal role you are using)."
+            "and do NOT announce which model, provider, or internal role you are using unless Sir explicitly asks)."
         )
         role_directive = format_brain_pack_directive(base_chat_dir, pack)
+
+    # Full real-time self-knowledge snapshot of models, rankings, bots, and site status
+    ranked_chat_all = rank_models_for_role(
+        discovered, "CHAT", db, mode=body.routing_mode, role_override=ov_map.get("CHAT")
+    )
+    active_proj = get_active_project(db)
+    system_snapshot = build_friday_system_context(
+        settings,
+        db,
+        adapters,
+        discovered,
+        ranked_chat_all,
+        active_proj,
+        routing_mode=body.routing_mode,
+        role_overrides=ov_map,
+    )
+    full_role_directive = "\n\n".join(filter(None, [role_directive, system_snapshot]))
     sys_prompt = build_system_prompt(
         resolved_personality,
         user_instructions=combined_instructions,
-        role_directive=role_directive,
+        role_directive=full_role_directive,
     )
+
+    # Automatically assemble a parallel specialist team for complex/delegated tasks (hosted-consented only)
+    team_plan = []
+    if target_provider == "auto" or target_model == "auto":
+        team_plan = select_team_plan(
+            body.content,
+            routed_role,
+            discovered,
+            db,
+            mode=body.routing_mode,
+            role_overrides=ov_map,
+        )
+        if team_plan and require_confirm and not body.confirm_hosted_transfer:
+            # Keep only local models if hosted transfer isn't confirmed
+            team_plan = []
+
     user_msg_id = user_msg.id
     conv_title = conv.title
+    prompt_text = body.content
     # Release request session cleanly before long-lived SSE stream starts
     db.close()
 
@@ -944,6 +987,23 @@ async def stream_conversation(
         err_msg: str | None = None
         start_all = time.monotonic()
 
+        active_messages = list(messages_payload)
+        active_sys_prompt = sys_prompt
+        if team_plan:
+            yield _sse("thinking", {"provider": "team", "model": "multi-agent", "stage": "Coordinating team..."})
+            drafts = await run_team_drafts(
+                team_plan,
+                prompt_text,
+                messages_payload,
+                adapters,
+                sf,
+                settings,
+                resolved_personality,
+            )
+            if any(d["status"] == "complete" for d in drafts):
+                active_sys_prompt = active_sys_prompt + "\n\n" + format_team_brief_for_supervisor(drafts)
+                yield _sse("thinking", {"provider": "supervisor", "model": "friday", "stage": "Reviewing & finalizing..."})
+
         for idx, (pid, mid, is_local) in enumerate(candidates):
             if not is_local and require_confirm and not body.confirm_hosted_transfer:
                 continue
@@ -960,8 +1020,8 @@ async def stream_conversation(
                 async for ch in adapter.stream_chat(
                     ChatPayload(
                         model=mid,
-                        messages=messages_payload,
-                        system_prompt=sys_prompt,
+                        messages=active_messages,
+                        system_prompt=active_sys_prompt,
                         temperature=body.temperature,
                         max_tokens=body.max_tokens,
                         extra={"fast_chat": True},
