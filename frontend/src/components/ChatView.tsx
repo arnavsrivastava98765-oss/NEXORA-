@@ -117,6 +117,10 @@ export function ChatView({
   const [voiceNote, setVoiceNote] = useState<string | null>(null);
   const [showModelPicker, setShowModelPicker] = useState(false);
   const [perfMode, setPerfMode] = useState<PerformanceMode>(readSavedPerfMode);
+  const [audioLevel, setAudioLevel] = useState(0);
+  const audioCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => () => { audioCleanupRef.current?.(); }, []);
 
   const selectPerfMode = (next: PerformanceMode) => {
     setPerfMode(next);
@@ -298,6 +302,9 @@ export function ChatView({
     }
     if (listening && recRef.current) {
       recRef.current.stop();
+      audioCleanupRef.current?.();
+      audioCleanupRef.current = null;
+      setAudioLevel(0);
       setListening(false);
       return;
     }
@@ -309,11 +316,53 @@ export function ChatView({
       const spoken = ev.results?.[0]?.[0]?.transcript || '';
       if (spoken) setInput((prev) => (prev ? `${prev} ${spoken}` : spoken));
     };
-    rec.onerror = () => setListening(false);
-    rec.onend = () => setListening(false);
+    const stopAudio = () => {
+      audioCleanupRef.current?.();
+      audioCleanupRef.current = null;
+      setAudioLevel(0);
+      setListening(false);
+    };
+    rec.onerror = stopAudio;
+    rec.onend = stopAudio;
     recRef.current = rec;
     setListening(true);
     rec.start();
+
+    // Optional live mic amplitude pulse for FRIDAY (only runs while manually dictating!)
+    if (navigator.mediaDevices?.getUserMedia && typeof AudioContext !== 'undefined') {
+      navigator.mediaDevices
+        .getUserMedia({ audio: true })
+        .then((stream) => {
+          const ctx = new AudioContext();
+          const src = ctx.createMediaStreamSource(stream);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 128;
+          src.connect(analyser);
+          const buf = new Uint8Array(analyser.frequencyBinCount);
+          let alive = true;
+          let raf = 0;
+          const meter = () => {
+            if (!alive) return;
+            analyser.getByteTimeDomainData(buf);
+            let sum = 0;
+            for (let i = 0; i < buf.length; i++) {
+              const v = (buf[i] - 128) / 128;
+              sum += v * v;
+            }
+            const rms = Math.sqrt(sum / buf.length);
+            setAudioLevel(Math.min(1, rms * 4.5));
+            raf = requestAnimationFrame(meter);
+          };
+          meter();
+          audioCleanupRef.current = () => {
+            alive = false;
+            cancelAnimationFrame(raf);
+            stream.getTracks().forEach((t) => t.stop());
+            ctx.close().catch(() => {});
+          };
+        })
+        .catch(() => {});
+    }
   };
 
   const activePersonalityId = active?.personality || defaultPersonality;
@@ -516,10 +565,17 @@ export function ChatView({
         </aside>
       )}
 
-      {/* Main Stage */}
-      <div className="relative flex-1 flex flex-col min-w-0 min-h-0">
-        {/* Ultra-slim Minimal Header */}
-        <header className="relative z-30 h-14 shrink-0 px-3 sm:px-5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+      {/* Main Stage — full-bleed cyclorama wraps header + hero seamlessly when empty */}
+      <div
+        data-mode={perfMode}
+        className={`relative flex-1 flex flex-col min-w-0 min-h-0 ${isEmpty ? 'hero-cyclorama' : ''}`}
+      >
+        {/* Ultra-slim Minimal Header — floats seamlessly over dark sweep on empty hero */}
+        <header
+          className={`relative z-30 h-14 shrink-0 px-3 sm:px-5 flex items-center justify-between gap-2 ${
+            isEmpty ? 'hero-header-on-dark' : 'border-b border-[var(--border-subtle)]'
+          }`}
+        >
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
@@ -682,21 +738,22 @@ export function ChatView({
 
         {/* Stage / Thread */}
         {isEmpty ? (
-          <div className="hero-shade flex-1 overflow-y-auto px-4 sm:px-6 flex flex-col items-center justify-center">
-            <div className="w-full max-w-3xl flex flex-col items-center text-center py-3 sm:py-5">
-              {/* Movie-scene 3D Stark neural hologram — shifts color, density & arcs per mode */}
-              <div className="-my-12 sm:-my-6 scale-[0.70] sm:scale-100 origin-center pointer-events-none">
+          <div className="flex-1 overflow-y-auto px-4 sm:px-6 flex flex-col items-center justify-start sm:justify-center">
+            <div className="w-full max-w-3xl flex flex-col items-center text-center pt-0 pb-5 sm:py-2">
+              {/* Full-Cinema FRIDAY: crystal softbox shell + raymarched core + streaks + caustics + 3 Ultra satellites */}
+              <div className="-my-12 sm:-my-9 scale-[0.72] sm:scale-100 origin-center pointer-events-none">
                 <FridayAvatar
-                  size={356}
+                  size={388}
                   mode={perfMode}
+                  audioLevel={audioLevel}
                   state={streaming ? 'streaming' : errorMsg ? 'alert' : 'idle'}
                   statusLabel={errorMsg ? 'Active alert' : streaming ? 'Responding' : 'Standby'}
-                  label={`FRIDAY ${activePerf.label} mode volumetric core`}
+                  label={`FRIDAY ${activePerf.label} mode cinema core`}
                 />
               </div>
 
-              {/* Minimal live state indicator tucked quietly beneath the core */}
-              <div className="inline-flex items-center gap-2 text-[10.5px] font-medium tracking-[0.2em] uppercase text-[var(--ink-muted)] mt-1 mb-1">
+              {/* Crisp status tucked cleanly onto bright porcelain daylight (>10:1 contrast) */}
+              <div className="inline-flex items-center gap-2 text-[10.5px] font-semibold tracking-[0.2em] uppercase text-[var(--ink-secondary)] mt-4 sm:mt-3 mb-1">
                 <span
                   aria-hidden="true"
                   className="w-1.5 h-1.5 rounded-full friday-dot"
