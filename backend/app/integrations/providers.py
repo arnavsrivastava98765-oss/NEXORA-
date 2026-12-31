@@ -473,6 +473,12 @@ class OpenAICompatibleBaseAdapter(ProviderAdapter):
     def _extra_body(self, payload: ChatPayload) -> dict[str, Any]:
         return {}
 
+    def _prepare_body(self, body: dict[str, Any], payload: ChatPayload) -> dict[str, Any]:
+        return body
+
+    def _stream_read_timeout(self, payload: ChatPayload) -> float:
+        return 12.0
+
     async def stream_chat(self, payload: ChatPayload) -> AsyncIterator[StreamChunk]:
         base = self._base_url()
         headers = self._auth_headers()
@@ -507,12 +513,14 @@ class OpenAICompatibleBaseAdapter(ProviderAdapter):
         body.update(self._extra_body(payload))
         if self.id in {"openai", "openrouter"}:
             body["stream_options"] = {"include_usage": True}
+        body = self._prepare_body(body, payload)
 
         usage = UsageInfo()
         emitted_content = False
         emitted_thinking = False
         try:
-            async with _safe_client(self.settings.nexora_provider_timeout_seconds, stream_read_s=10.0) as client:
+            read_t = self._stream_read_timeout(payload)
+            async with _safe_client(self.settings.nexora_provider_timeout_seconds, stream_read_s=read_t) as client:
                 async with client.stream("POST", f"{base}/chat/completions", headers=headers, json=body) as resp:
                     if 300 <= resp.status_code < 400:
                         raise ProviderError(
@@ -759,6 +767,24 @@ class OpenAIAdapter(OpenAICompatibleBaseAdapter):
 
     def _base_url(self) -> str:
         return validate_remote_provider_url(self.settings.openai_base_url, allow_loopback_http=False)
+
+    def _is_modern_reasoning_model(self, model_id: str) -> bool:
+        import re as _re
+
+        low = model_id.lower()
+        return bool(_re.search(r"^(?:gpt-[5-9]|o[1-9](?:-|$))", low))
+
+    def _prepare_body(self, body: dict[str, Any], payload: ChatPayload) -> dict[str, Any]:
+        # GPT-5/6+ and o-series reject max_tokens (require max_completion_tokens) and custom temperature
+        if self._is_modern_reasoning_model(payload.model):
+            tok = body.pop("max_tokens", None)
+            if tok is not None:
+                body["max_completion_tokens"] = max(int(tok), 2048)
+            body.pop("temperature", None)
+        return body
+
+    def _stream_read_timeout(self, payload: ChatPayload) -> float:
+        return 25.0 if self._is_modern_reasoning_model(payload.model) else 12.0
 
 
 class CustomOpenAIAdapter(OpenAICompatibleBaseAdapter):
@@ -1117,12 +1143,16 @@ class GeminiAdapter(ProviderAdapter):
                     "parts": parts,
                 }
             )
+        low_m = payload.model.lower()
+        is_heavy_gemini = any(t in low_m for t in ("gemini-4", "gemini-3", "-pro"))
+        gen_cfg: dict[str, Any] = {
+            "maxOutputTokens": max(payload.max_tokens, 4096) if is_heavy_gemini else payload.max_tokens,
+        }
+        if not is_heavy_gemini:
+            gen_cfg["temperature"] = payload.temperature
         body: dict[str, Any] = {
             "contents": contents,
-            "generationConfig": {
-                "temperature": payload.temperature,
-                "maxOutputTokens": payload.max_tokens,
-            },
+            "generationConfig": gen_cfg,
         }
         if payload.system_prompt:
             body["systemInstruction"] = {"parts": [{"text": payload.system_prompt}]}
@@ -1130,8 +1160,11 @@ class GeminiAdapter(ProviderAdapter):
         safe_model = validate_model_id(payload.model, gemini=True)
         url = f"{base}/models/{safe_model}:streamGenerateContent?alt=sse"
         usage = UsageInfo()
+        emitted_text = False
+        emitted_thinking = False
         try:
-            async with _safe_client(self.settings.nexora_provider_timeout_seconds) as client:
+            read_t = 25.0 if is_heavy_gemini else 12.0
+            async with _safe_client(self.settings.nexora_provider_timeout_seconds, stream_read_s=read_t) as client:
                 async with client.stream("POST", url, headers=headers, json=body) as resp:
                     if 300 <= resp.status_code < 400:
                         raise ProviderError(
@@ -1159,9 +1192,21 @@ class GeminiAdapter(ProviderAdapter):
                         if cands:
                             parts = ((cands[0].get("content") or {}).get("parts")) or []
                             for p in parts:
+                                if p.get("thought") is True:
+                                    if not emitted_text and not emitted_thinking:
+                                        emitted_thinking = True
+                                        yield StreamChunk(thinking=True)
+                                    continue
                                 t = p.get("text")
                                 if isinstance(t, str) and t:
+                                    emitted_text = True
                                     yield StreamChunk(delta=t)
+            if not emitted_text:
+                yield StreamChunk(
+                    error="Gemini stream ended with empty response.",
+                    done=True,
+                )
+                return
             yield StreamChunk(done=True, usage=usage if (usage.prompt_tokens is not None or usage.total_tokens is not None) else None)
         except (httpx.ConnectError, httpx.TimeoutException) as exc:
             raise ProviderError(

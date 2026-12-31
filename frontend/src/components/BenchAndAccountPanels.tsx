@@ -36,6 +36,16 @@ export function BenchmarkPanel({ routingMode }: { routingMode: RoutingMode }) {
     }
   };
 
+  const resetMetrics = async () => {
+    setErr(null);
+    try {
+      await apiFetch<{ cleared: number }>('/models/metrics/reset', { method: 'POST' });
+      setErr('Cleared old run stats — refresh Models or send a prompt to test top flagships fresh.');
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Could not reset stats.');
+    }
+  };
+
   return (
     <section className="panel p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -48,15 +58,25 @@ export function BenchmarkPanel({ routingMode }: { routingMode: RoutingMode }) {
             Live 4-task suite (Strict JSON, Logic Trap, Python AST, Instruction Follow) using your connected keys. Feeds straight into FRIDAY&apos;s ranker.
           </p>
         </div>
-        <button
-          type="button"
-          disabled={running}
-          onClick={runNow}
-          className="focus-ring btn-primary inline-flex items-center gap-1.5 px-4 py-1.5 text-xs"
-        >
-          {running && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-          {running ? 'Benchmarking...' : 'Run Benchmark'}
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={running}
+            onClick={resetMetrics}
+            className="focus-ring btn-quiet px-3 py-1.5 text-xs"
+          >
+            Reset stats
+          </button>
+          <button
+            type="button"
+            disabled={running}
+            onClick={runNow}
+            className="focus-ring btn-primary inline-flex items-center gap-1.5 px-4 py-1.5 text-xs"
+          >
+            {running && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+            {running ? 'Benchmarking...' : 'Run Benchmark'}
+          </button>
+        </div>
       </div>
 
       {err && <div className="text-xs text-[var(--status-err)]">{err}</div>}

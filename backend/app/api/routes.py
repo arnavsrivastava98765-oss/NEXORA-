@@ -2428,6 +2428,16 @@ def get_model_benchmarks(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     return list_benchmarks(db)
 
 
+@router.post("/models/metrics/reset")
+def reset_model_metrics(db: Session = Depends(get_db)) -> dict[str, int]:
+    """Clear stale observed run metrics so newly fixed providers/flagships get a fresh retry."""
+    from app.models.entities import ModelMetric
+
+    deleted = db.query(ModelMetric).delete()
+    db.commit()
+    return {"cleared": int(deleted)}
+
+
 @router.post("/models/benchmarks/run")
 async def trigger_model_benchmarks(
     body: BenchmarkRunRequest,
