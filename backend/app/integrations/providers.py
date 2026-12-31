@@ -651,12 +651,34 @@ class GroqAdapter(OpenAICompatibleBaseAdapter):
     def _base_url(self) -> str:
         return validate_remote_provider_url(self.settings.groq_base_url, allow_loopback_http=False)
 
-    def status(self) -> ProviderStatus:
+    def _grok_env_for_groq(self) -> str:
         import os as _os
 
+        raw = _os.environ.get("GROK_API_KEY", "").strip()
+        return raw if raw.startswith("gsk_") else ""
+
+    def _auth_headers(self) -> dict[str, str]:
+        key, _ = get_secret(self.secret_slot, self.settings)
+        if not key:
+            key = self._grok_env_for_groq()
+        if not key:
+            raise ProviderError(
+                f"{self.label} is not configured. Add GROQ_API_KEY in Settings or env.",
+                provider=self.id,
+            )
+        return {
+            "Authorization": f"Bearer {key}",
+            "Content-Type": "application/json",
+            "User-Agent": "NEXORA-FRIDAY/1.0",
+        }
+
+    def status(self) -> ProviderStatus:
         st = super().status()
-        if not st.configured and _os.environ.get("GROK_API_KEY", "").strip():
-            st.note = "Detected GROK_API_KEY in env — rename it to GROQ_API_KEY (if gsk_...) or XAI_API_KEY (if xai-...), then Redeploy."
+        if not st.configured and self._grok_env_for_groq():
+            st.configured = True
+            st.secret_source = "env"
+            st.verification_status = "untested"
+            st.note = "Detected gsk_ key in GROK_API_KEY (auto-routed to GroqCloud)."
         else:
             st.note = "Free fast OpenAI-compatible tier (no credit card; model limits vary)."
         return st
@@ -748,7 +770,12 @@ class CustomOpenAIAdapter(OpenAICompatibleBaseAdapter):
     def _xai_fallback_key(self) -> str:
         import os as _os
 
-        return _os.environ.get("XAI_API_KEY", "").strip()
+        direct = _os.environ.get("XAI_API_KEY", "").strip()
+        if direct:
+            return direct
+        grok_env = _os.environ.get("GROK_API_KEY", "").strip()
+        # Accept xai-... saved under GROK_API_KEY (skip gsk_... which belongs to GroqCloud)
+        return grok_env if grok_env and not grok_env.startswith("gsk_") else ""
 
     @property
     def label(self) -> str:  # type: ignore[override]
@@ -828,7 +855,7 @@ class CustomOpenAIAdapter(OpenAICompatibleBaseAdapter):
                 secret_source="env",
                 endpoint_host=self._raw_url(),
                 verification_status="untested",
-                note="Detected XAI_API_KEY in env (https://api.x.ai/v1).",
+                note="Detected xAI Grok key in env (https://api.x.ai/v1).",
             )
         st = super().status()
         from urllib.parse import urlparse
