@@ -854,6 +854,10 @@ export function ChatView({
                   Connect a model in Settings to start chatting
                 </button>
               )}
+
+              <div className="sm:hidden w-full text-right pr-1 pt-2 text-[10px] font-medium tracking-[0.04em] text-[var(--ink-muted)] opacity-75">
+                -by Arnavvv
+              </div>
             </div>
           </div>
         ) : (

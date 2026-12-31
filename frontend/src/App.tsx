@@ -275,6 +275,13 @@ export default function App() {
             />
           )}
         </div>
+
+        <span
+          aria-label="Created by Arnavvv"
+          className="hidden sm:block pointer-events-none select-none fixed bottom-2 right-3.5 z-10 text-[10.5px] font-medium tracking-[0.04em] text-[var(--ink-muted)] opacity-75"
+        >
+          -by Arnavvv
+        </span>
       </main>
     </div>
   );
