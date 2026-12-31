@@ -26,6 +26,7 @@ ProviderId = Literal[
     "openai",
     "anthropic",
     "gemini",
+    "sarvam",
     "custom_openai",
 ]
 
@@ -1216,6 +1217,54 @@ class GeminiAdapter(ProviderAdapter):
             ) from exc
 
 
+class SarvamAdapter(OpenAICompatibleBaseAdapter):
+    """First-class Sarvam AI adapter (api.sarvam.ai/v2, native api-subscription-key + Bearer)."""
+
+    id: ProviderId = "sarvam"
+    label = "Sarvam AI"
+    secret_slot = "sarvam"
+
+    def _base_url(self) -> str:
+        return validate_remote_provider_url(self.settings.sarvam_base_url, allow_loopback_http=False)
+
+    def _extra_headers(self) -> dict[str, str]:
+        key, _ = get_secret(self.secret_slot, self.settings)
+        return {"api-subscription-key": key} if key else {}
+
+    def status(self) -> ProviderStatus:
+        st = super().status()
+        st.note = "India's flagship Sarvam AI (sarvam-105b · English, Hinglish & Indian languages)."
+        return st
+
+    async def list_models(self) -> list[ModelInfo]:
+        try:
+            models = await super().list_models()
+            if models:
+                return models
+        except ProviderError as exc:
+            if exc.status_code not in {404, 405, 501}:
+                raise
+        # Official Sarvam AI /v2/chat/completions catalog when /models endpoint isn't exposed
+        return [
+            ModelInfo(
+                provider="sarvam",
+                id="sarvam-105b",
+                display_name="sarvam-105b",
+                local=False,
+                context_length=128_000,
+                capabilities_known=True,
+            ),
+            ModelInfo(
+                provider="sarvam",
+                id="sarvam-105b-conversations",
+                display_name="sarvam-105b-conversations",
+                local=False,
+                context_length=128_000,
+                capabilities_known=True,
+            ),
+        ]
+
+
 def build_adapters(
     settings: Settings,
     overrides: dict[str, str] | None = None,
@@ -1230,6 +1279,7 @@ def build_adapters(
         "openai": OpenAIAdapter(settings),
         "anthropic": AnthropicAdapter(settings),
         "gemini": GeminiAdapter(settings),
+        "sarvam": SarvamAdapter(settings),
         "custom_openai": CustomOpenAIAdapter(
             settings,
             base_url_override=ov.get("custom_openai_base_url", ""),

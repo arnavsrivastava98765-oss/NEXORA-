@@ -232,6 +232,10 @@ def _compute_capability_prior(model_id: str, role: RoutingRole) -> tuple[float, 
         pts, label = 5.2, "120B Super flagship"
     elif "deepseek-v3" in low:
         pts, label = 5.2, "DeepSeek-V3 flagship"
+    elif "sarvam-105b-conversations" in low:
+        pts, label = 4.8, "Sarvam 105B dialogue"
+    elif "sarvam-105b" in low:
+        pts, label = 5.4, "Sarvam 105B flagship"
     elif "qwen3-235b" in low or "qwen4-35b" in low:
         pts, label = 4.0, "Qwen strong tier"
     elif "gemma-4-31b" in low:

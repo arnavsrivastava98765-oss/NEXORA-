@@ -42,6 +42,7 @@ SECRET_ENV_MAP: dict[str, str] = {
     "openai": "OPENAI_API_KEY",
     "anthropic": "ANTHROPIC_API_KEY",
     "gemini": "GEMINI_API_KEY",
+    "sarvam": "SARVAM_API_KEY",
     "custom_openai": "CUSTOM_OPENAI_API_KEY",
     "brave_search": "BRAVE_SEARCH_API_KEY",
     "video_provider": "VIDEO_PROVIDER_API_KEY",
@@ -58,6 +59,7 @@ SECRET_ENV_ALIASES: dict[str, tuple[str, ...]] = {
     "gemini": ("GOOGLE_API_KEY", "GEMINI_KEY"),
     "openrouter": ("OPEN_ROUTER_API_KEY", "OPENROUTER_KEY"),
     "anthropic": ("CLAUDE_API_KEY", "ANTHROPIC_KEY"),
+    "sarvam": ("SARVAM_KEY", "INDUS_SARVAM_API_KEY", "INDUS_API_KEY", "SARVAM_SUBSCRIPTION_KEY"),
     "custom_openai": ("CUSTOM_API_KEY",),
 }
 
