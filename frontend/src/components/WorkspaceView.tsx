@@ -297,7 +297,7 @@ export function WorkspaceView({ activeProject, onProjectChanged }: WorkspaceView
               />
             ) : (
               <div className="h-full flex items-center justify-center text-sm text-[var(--ink-muted)] px-6 text-center">
-                Select a file to edit in Monaco. (Sandboxed workspace editor, not a full VS Code replacement.)
+                Select a file to edit in Monaco.
               </div>
             )}
           </div>

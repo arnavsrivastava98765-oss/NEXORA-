@@ -1,7 +1,18 @@
 import { Brain, CheckCircle2, Plus, ShieldAlert, Terminal, Trash2, XCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { apiFetch } from '../api';
-import { JellyOrb } from './JellyOrb';
+import { JellyOrb, type JellyShape } from './JellyOrb';
+
+const ROLE_SHAPES: Record<string, JellyShape> = {
+  ARCHITECT: 'crown',
+  DEVELOPER: 'ears',
+  DEBUGGER: 'pebble',
+  RESEARCHER: 'sprout',
+  SECURITY: 'halo',
+  TESTER: 'mochi',
+  DESIGNER: 'drop',
+  DOCUMENTATION: 'cat',
+};
 import type {
   AgentTask,
   ApprovalItem,
@@ -175,9 +186,9 @@ export function AgentsView({ session, routingMode }: AgentsViewProps) {
           <div className="panel px-4 py-2.5 text-xs border-[rgba(248,113,113,0.35)]">{errorMsg}</div>
         )}
 
-        {/* Cute Squishy Jelly Role Dock (clean pills — no heavy 4x2 box soup!) */}
-        <section className="space-y-3">
-          <div className="flex flex-wrap gap-2">
+        {/* Open-air collectible living Jelly Crew Shelf */}
+        <section className="space-y-4">
+          <div className="grid grid-cols-4 sm:grid-cols-8 items-end gap-x-1 sm:gap-x-2 gap-y-4 pb-2">
             {roles.map((r, i) => {
               const active = selectedRoles.includes(r.id);
               return (
@@ -190,27 +201,43 @@ export function AgentsView({ session, routingMode }: AgentsViewProps) {
                       prev.includes(r.id) ? prev.filter((x) => x !== r.id) : [...prev, r.id]
                     )
                   }
-                  className={`focus-ring jelly-dock-item inline-flex items-center gap-2.5 pl-1.5 pr-3.5 py-1.5 text-xs ${
-                    active ? 'jelly-dock-item-active' : 'text-[var(--ink-secondary)]'
-                  }`}
+                  className={`focus-ring jelly-seat ${active ? 'jelly-seat-active' : 'opacity-65 hover:opacity-100'}`}
                 >
-                  <JellyOrb hue={r.tint_hue} size={28} variant={i % 2 === 0 ? 'a' : 'b'} mood={active ? 'happy' : 'idle'} />
-                  <span className="font-medium">{r.label}</span>
+                  <JellyOrb
+                    hue={r.tint_hue}
+                    size={active ? 56 : 46}
+                    shape={ROLE_SHAPES[r.id] || 'mochi'}
+                    variant={i % 2 === 0 ? 'a' : 'b'}
+                    mood={active ? 'happy' : 'idle'}
+                    delay={-(i * 0.52)}
+                  />
+                  <span className={`text-[11px] sm:text-xs truncate max-w-full ${active ? 'font-semibold text-[var(--ink-primary)]' : 'text-[var(--ink-secondary)]'}`}>
+                    {r.label}
+                  </span>
+                  <span
+                    className="h-[2px] w-5 rounded-full transition-opacity duration-200"
+                    style={{
+                      background: `oklch(0.76 0.16 ${r.tint_hue})`,
+                      opacity: active ? 1 : 0,
+                    }}
+                    aria-hidden="true"
+                  />
                 </button>
               );
             })}
           </div>
+          <div className="jelly-shelf-line" aria-hidden="true" />
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs text-[var(--ink-muted)]">
-              Selected roles ({selectedRoles.length}): {selectedRoles.join(', ') || 'none'}
+            <p className="text-xs text-[var(--ink-muted)] tabular-nums">
+              Active squad ({selectedRoles.length}): {selectedRoles.map((s) => s.charAt(0) + s.slice(1).toLowerCase()).join(', ') || 'none'}
             </p>
             <button
               type="button"
               onClick={() => setShowBrainEditor((v) => !v)}
-              className="focus-ring btn-quiet inline-flex items-center gap-1.5 px-3 py-1 text-xs"
+              className="focus-ring btn-quiet inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs"
             >
               <Brain className="w-3.5 h-3.5 text-[var(--accent)]" />
-              {showBrainEditor ? 'Hide Brain Packs' : 'Customize Specialist Brain Packs'}
+              {showBrainEditor ? 'Hide Brain Packs' : 'Customize Brain Packs'}
             </button>
           </div>
 
@@ -226,9 +253,9 @@ export function AgentsView({ session, routingMode }: AgentsViewProps) {
                         setEditingRole(bp.role);
                         setBrainSavedMsg(null);
                       }}
-                      className={`focus-ring btn-quiet px-2.5 py-1 text-[11px] font-mono ${
+                      className={`focus-ring btn-quiet px-2.5 py-1 text-[11px] ${
                         editingRole === bp.role
-                          ? 'bg-[rgba(255,255,255,0.08)] text-white border-[var(--border-strong)]'
+                          ? 'bg-[rgba(255,255,255,0.08)] text-white border-[var(--border-strong)] font-medium'
                           : 'text-[var(--ink-muted)]'
                       }`}
                     >
@@ -362,7 +389,7 @@ export function AgentsView({ session, routingMode }: AgentsViewProps) {
           <h2 className="font-display text-base font-medium flex items-center gap-2">
             <ShieldAlert className="w-4 h-4 text-[var(--status-warn)]" />
             Approvals
-            <span className="text-xs font-mono text-[var(--ink-muted)]">
+            <span className="text-xs font-normal text-[var(--ink-muted)] tabular-nums">
               {approvals.filter((a) => a.status === 'pending').length} pending
             </span>
           </h2>
@@ -475,8 +502,8 @@ export function AgentsView({ session, routingMode }: AgentsViewProps) {
               </h2>
               <p className="text-xs text-[var(--ink-muted)] mt-0.5">{session?.sandbox.reason}</p>
             </div>
-            <span className={`text-[11px] font-mono ${session?.sandbox.available ? 'text-[var(--status-ok)]' : 'text-[var(--status-warn)]'}`}>
-              {session?.sandbox.available ? 'Available' : 'Unavailable (fail-closed)'}
+            <span className={`text-xs font-medium ${session?.sandbox.available ? 'text-[var(--status-ok)]' : 'text-[var(--status-warn)]'}`}>
+              {session?.sandbox.available ? 'Available' : 'Unavailable'}
             </span>
           </div>
           <div className="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">

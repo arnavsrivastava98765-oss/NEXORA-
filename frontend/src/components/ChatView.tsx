@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { apiFetch, hueFromSeed, streamChat } from '../api';
 import { FridayAvatar } from './FridayAvatar';
-import { JellyOrb } from './JellyOrb';
+import { JellyOrb, type JellyShape } from './JellyOrb';
 import { MarkdownView } from './MarkdownView';
 import type {
   ChatMessage,
@@ -79,6 +79,25 @@ export function ChatView({
   const fileRef = useRef<HTMLInputElement | null>(null);
   const recRef = useRef<SpeechRecLike | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
+  const pickerWrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!showModelPicker) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowModelPicker(false);
+    };
+    const onDown = (e: MouseEvent) => {
+      if (pickerWrapRef.current && !pickerWrapRef.current.contains(e.target as Node)) {
+        setShowModelPicker(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('mousedown', onDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('mousedown', onDown);
+    };
+  }, [showModelPicker]);
 
   const loadConvs = async (q = searchQ) => {
     const qs = q.trim() ? `?q=${encodeURIComponent(q.trim())}` : '';
@@ -264,7 +283,7 @@ export function ChatView({
       )}
       {voiceNote && <div className="mb-1.5 text-[11px] text-[var(--ink-muted)] px-1">{voiceNote}</div>}
 
-      <div className="flex items-end gap-2 rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-2 transition focus-within:border-[var(--border-focus)]">
+      <div className="composer-shell flex items-end gap-1.5 px-2.5 py-2">
         <input
           ref={fileRef}
           type="file"
@@ -399,37 +418,37 @@ export function ChatView({
       )}
 
       {/* Main Stage */}
-      <div className="flex-1 flex flex-col min-w-0 min-h-0">
+      <div className="relative flex-1 flex flex-col min-w-0 min-h-0">
         {/* Ultra-slim Minimal Header */}
-        <header className="h-14 shrink-0 px-5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 min-w-0">
+        <header className="relative z-30 h-14 shrink-0 px-3 sm:px-5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setShowHistory((v) => !v)}
               aria-label="Toggle chat history"
-              className="focus-ring btn-quiet inline-flex items-center gap-1.5 px-3 py-1.5 text-xs"
+              className="focus-ring btn-quiet inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs whitespace-nowrap shrink-0"
             >
-              <History className="w-3.5 h-3.5" />
+              <History className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden sm:inline">History</span>
-              {convs.length > 0 && <span className="text-[var(--ink-muted)] font-mono">{convs.length}</span>}
+              {convs.length > 0 && <span className="text-[var(--ink-muted)] tabular-nums">{convs.length}</span>}
             </button>
             <button
               type="button"
               onClick={() => createConv().catch((e) => setErrorMsg(e.message))}
               aria-label="New chat"
-              className="focus-ring btn-quiet inline-flex items-center gap-1 px-3 py-1.5 text-xs"
+              className="focus-ring btn-quiet inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 text-xs whitespace-nowrap shrink-0"
             >
-              <Plus className="w-3.5 h-3.5" />
+              <Plus className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden sm:inline">New</span>
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div ref={pickerWrapRef} className="relative flex items-center gap-1.5 sm:gap-2 shrink-0">
             <select
               aria-label="Routing filter"
               value={routingMode}
               onChange={(e) => onChangeRoutingMode(e.target.value as RoutingMode)}
-              className="focus-ring btn-quiet px-3 py-1.5 text-xs bg-[var(--bg-canvas)]"
+              className="focus-ring btn-quiet hidden sm:inline-block px-3 py-1.5 text-xs bg-[var(--bg-canvas)]"
             >
               <option value="all">All models</option>
               <option value="free_only">Free &amp; local</option>
@@ -437,150 +456,207 @@ export function ChatView({
             </select>
             <button
               type="button"
+              aria-expanded={showModelPicker}
               onClick={() => setShowModelPicker((v) => !v)}
-              className="focus-ring btn-quiet inline-flex items-center gap-2 px-3 py-1.5 text-xs text-[var(--ink-primary)]"
+              className="focus-ring btn-quiet inline-flex items-center gap-2 px-2.5 sm:px-3 py-1.5 text-xs text-[var(--ink-primary)] whitespace-nowrap shrink-0"
             >
-              <JellyOrb hue={hueFromSeed(active?.model || 'auto')} size={14} showFace={false} />
-              <span>{rankedModels.length > 0 ? `${rankedModels.length} ranked` : 'No models'}</span>
+              <JellyOrb hue={hueFromSeed(active?.model || 'auto')} size={18} shape="mochi" showFace={false} />
+              <span className="tabular-nums sm:hidden">{rankedModels.length > 0 ? rankedModels.length : 'Models'}</span>
+              <span className="tabular-nums hidden sm:inline">{rankedModels.length > 0 ? `${rankedModels.length} models` : 'Connect model'}</span>
             </button>
+
+            {/* Floating origin-aware Cute Living Jelly Model Popover (never shifts hero!) */}
+            {showModelPicker && (
+              <div
+                role="dialog"
+                aria-label="Model selector"
+                className="popover-in absolute right-0 top-[calc(100%+10px)] z-40 w-[min(700px,calc(100vw-4.5rem))] rounded-2xl border border-[var(--border-strong)] bg-[rgba(19,19,22,0.96)] backdrop-blur-xl shadow-[0_24px_64px_rgba(0,0,0,0.68)] p-4 sm:p-5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2.5 mb-4">
+                  <div className="text-xs text-[var(--ink-secondary)]">
+                    Ranked by reported capabilities and real observed reliability.
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <select
+                      aria-label="Mobile routing filter"
+                      value={routingMode}
+                      onChange={(e) => onChangeRoutingMode(e.target.value as RoutingMode)}
+                      className="focus-ring btn-quiet sm:hidden px-2.5 py-1 text-[11px] bg-[var(--bg-canvas)]"
+                    >
+                      <option value="all">All models</option>
+                      <option value="free_only">Free &amp; local</option>
+                      <option value="local_only">Local only</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={onRefreshModels}
+                      className="focus-ring btn-quiet inline-flex items-center gap-1 px-2.5 py-1 text-[11px]"
+                    >
+                      <RefreshCw className="w-3 h-3" /> Refresh
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowModelPicker(false)}
+                      aria-label="Close model picker"
+                      className="focus-ring p-1 text-[var(--ink-muted)] hover:text-white"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {rankedModels.length === 0 ? (
+                  <div className="flex flex-wrap items-center justify-between gap-3 py-2 text-xs text-[var(--ink-secondary)]">
+                    <span>Add a free NVIDIA NIM key (or Gemini, Groq, OpenRouter, or Ollama) in Settings to unlock models.</span>
+                    <button type="button" onClick={onOpenSettings} className="focus-ring btn-primary px-3.5 py-1.5 text-xs">
+                      Open Settings
+                    </button>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 gap-x-1.5 gap-y-3 max-h-[52vh] overflow-y-auto pb-1 pr-1">
+                    {(() => {
+                      const shapes: JellyShape[] = ['crown', 'mochi', 'ears', 'sprout', 'halo', 'drop', 'cat', 'pebble'];
+                      return (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              updateActive({ provider: 'auto', model: 'auto' });
+                              setShowModelPicker(false);
+                            }}
+                            className={`focus-ring jelly-seat ${!active || active.provider === 'auto' ? 'jelly-seat-active' : ''}`}
+                          >
+                            <JellyOrb hue={222} size={36} shape="crown" mood={!active || active.provider === 'auto' ? 'happy' : 'idle'} />
+                            <span className="text-[11px] font-medium">Auto</span>
+                            {(!active || active.provider === 'auto') && (
+                              <span
+                                className="h-[2px] w-5 rounded-full"
+                                style={{ background: 'oklch(0.76 0.16 222)' }}
+                                aria-hidden="true"
+                              />
+                            )}
+                          </button>
+                          {rankedModels.slice(0, 18).map((m, idx) => {
+                            const selected = active?.provider === m.provider && active?.model === m.id;
+                            const mHue = hueFromSeed(`${m.provider}:${m.id}`);
+                            return (
+                              <button
+                                key={`${m.provider}:${m.id}`}
+                                type="button"
+                                title={`${m.display_name} — ${m.reasons.join(', ')}`}
+                                onClick={() => {
+                                  updateActive({ provider: m.provider, model: m.id });
+                                  setShowModelPicker(false);
+                                }}
+                                className={`focus-ring jelly-seat ${selected ? 'jelly-seat-active' : ''}`}
+                              >
+                                <JellyOrb
+                                  hue={mHue}
+                                  size={34}
+                                  shape={shapes[(idx + 1) % shapes.length]}
+                                  variant={idx % 2 === 0 ? 'a' : 'b'}
+                                  mood={selected ? 'happy' : 'idle'}
+                                  delay={-(idx * 0.45)}
+                                />
+                                <span className={`text-[11px] max-w-[92px] truncate ${selected ? 'font-medium text-[var(--ink-primary)]' : ''}`}>
+                                  {m.display_name.split('/').pop()}
+                                </span>
+                                {selected && (
+                                  <span
+                                    className="h-[2px] w-5 rounded-full"
+                                    style={{ background: `oklch(0.76 0.16 ${mHue})` }}
+                                    aria-hidden="true"
+                                  />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </>
+                      );
+                    })()}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </header>
 
-        {/* Ranked Cute Jelly Model Drawer */}
-        {showModelPicker && (
-          <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-rail)] px-5 py-3.5">
-            <div className="max-w-5xl mx-auto">
-              <div className="flex items-center justify-between mb-3">
-                <div className="text-xs text-[var(--ink-secondary)]">
-                  Auto-ranked by reported metadata, filter mode, and local observed reliability.
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={onRefreshModels}
-                    className="focus-ring btn-quiet inline-flex items-center gap-1 px-2.5 py-1 text-[11px]"
-                  >
-                    <RefreshCw className="w-3 h-3" /> Refresh
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowModelPicker(false)}
-                    aria-label="Close model picker"
-                    className="focus-ring p-1 text-[var(--ink-muted)] hover:text-white"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+        {/* Stage / Thread */}
+        {isEmpty ? (
+          <div className="flex-1 overflow-y-auto px-4 sm:px-6 flex flex-col items-center justify-center">
+            <div className="w-full max-w-3xl flex flex-col items-center text-center py-4 sm:py-8">
+              {/* Sleek liquid-titanium orbital WebGL FRIDAY sculpture — sharp contrast vs cute jelly crew */}
+              <div className="-my-3 sm:my-0 scale-[0.78] sm:scale-100 origin-center sm:mb-4">
+                <FridayAvatar
+                  size={208}
+                  state={streaming ? 'streaming' : errorMsg ? 'alert' : 'idle'}
+                  label="FRIDAY hero AI commander"
+                />
               </div>
 
-              {rankedModels.length === 0 ? (
-                <div className="flex flex-wrap items-center justify-between gap-3 py-2 text-xs text-[var(--ink-secondary)]">
-                  <span>Add a free NVIDIA NIM key (or Gemini / Groq / OpenRouter / Ollama) to discover and rank models.</span>
-                  <button type="button" onClick={onOpenSettings} className="focus-ring btn-primary px-3.5 py-1.5 text-xs">
-                    Open Settings
-                  </button>
-                </div>
-              ) : (
-                <div className="flex flex-wrap gap-2 max-h-48 overflow-y-auto">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      updateActive({ provider: 'auto', model: 'auto' });
-                      setShowModelPicker(false);
-                    }}
-                    className={`focus-ring jelly-dock-item inline-flex items-center gap-2 px-3 py-1.5 text-xs ${
-                      !active || active.provider === 'auto' ? 'jelly-dock-item-active' : 'text-[var(--ink-secondary)]'
-                    }`}
-                  >
-                    <JellyOrb hue={265} size={22} mood="happy" />
-                    <span className="font-medium">Auto best</span>
-                  </button>
-                  {rankedModels.slice(0, 18).map((m) => {
-                    const selected = active?.provider === m.provider && active?.model === m.id;
+              <h1 className="font-display text-[34px] sm:text-[48px] font-semibold leading-[1.06] tracking-[-0.032em] text-[var(--ink-primary)] mb-2 text-balance">
+                Ready when you are, Sir.
+              </h1>
+              <p className="text-[13.5px] sm:text-[14.5px] text-[var(--ink-secondary)] max-w-md mb-6 sm:mb-8">
+                {activePersonality?.tagline ?? 'Poised, sharp, playful, and charming by default.'}
+              </p>
+
+              {/* Floating tactile command bar */}
+              <div className="w-full mb-7 sm:mb-9">{composerEl}</div>
+
+              {/* Open-air living Jelly Companion mood shelf (4x2 grid on mobile, single row on desktop) */}
+              <div className="relative w-full max-w-2xl" role="group" aria-label="Personality modes">
+                <div className="grid grid-cols-4 sm:flex sm:flex-wrap items-end justify-center gap-x-1 sm:gap-x-3 gap-y-2.5 sm:gap-y-3 pb-2.5">
+                  {personalities.map((p, idx) => {
+                    const shapes: JellyShape[] = ['crown', 'pebble', 'ears', 'sprout', 'mochi', 'cat', 'drop', 'halo'];
+                    const isSel = activePersonalityId === p.id;
                     return (
                       <button
-                        key={`${m.provider}:${m.id}`}
+                        key={p.id}
                         type="button"
-                        onClick={() => {
-                          updateActive({ provider: m.provider, model: m.id });
-                          setShowModelPicker(false);
-                        }}
-                        className={`focus-ring jelly-dock-item inline-flex items-center gap-2 px-3 py-1.5 text-xs ${
-                          selected ? 'jelly-dock-item-active' : 'text-[var(--ink-secondary)]'
-                        }`}
+                        title={p.tagline}
+                        onClick={() => (active ? updateActive({ personality: p.id }) : createConv(p.id))}
+                        className={`focus-ring jelly-seat ${isSel ? 'jelly-seat-active' : ''}`}
                       >
-                        <JellyOrb hue={hueFromSeed(`${m.provider}:${m.id}`)} size={22} variant={m.rank % 2 === 0 ? 'b' : 'a'} />
-                        <span className="font-mono text-[10.5px] text-[var(--accent)]">#{m.rank}</span>
-                        <span className="max-w-40 truncate">{m.display_name}</span>
-                        <span className="text-[10.5px] text-[var(--ink-muted)]">
-                          {m.local ? 'local' : m.is_free ? 'free' : ''}
+                        <JellyOrb
+                          hue={p.tint_hue}
+                          size={isSel ? 50 : 42}
+                          shape={shapes[idx % shapes.length]}
+                          variant={idx % 2 === 0 ? 'a' : 'b'}
+                          mood={isSel ? 'happy' : 'idle'}
+                          delay={-(idx * 0.6)}
+                        />
+                        <span className={`text-[11px] sm:text-[11.5px] transition-colors ${isSel ? 'font-semibold text-[var(--ink-primary)]' : 'text-[var(--ink-muted)]'}`}>
+                          {p.id === 'signature' ? 'Signature' : p.label}
                         </span>
+                        <span
+                          className="h-[2px] w-5 rounded-full transition-opacity duration-200"
+                          style={{
+                            background: `oklch(0.76 0.16 ${p.tint_hue})`,
+                            opacity: isSel ? 1 : 0,
+                          }}
+                          aria-hidden="true"
+                        />
                       </button>
                     );
                   })}
                 </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Stage / Thread */}
-        {isEmpty ? (
-          <div className="flex-1 overflow-y-auto px-6 flex flex-col items-center justify-center">
-            <div className="w-full max-w-3xl flex flex-col items-center text-center py-8">
-              {/* Real-time WebGL Liquid-Obsidian FRIDAY Neural Core */}
-              <FridayAvatar
-                size={210}
-                state={streaming ? 'streaming' : errorMsg ? 'alert' : 'idle'}
-                label="FRIDAY hero AI commander"
-                className="mb-4"
-              />
-
-              <h1 className="font-display text-4xl sm:text-[46px] font-medium leading-[1.08] tracking-[-0.03em] text-[var(--ink-primary)] mb-3">
-                At your command,{' '}
-                <span className="font-serif-italic font-normal text-[var(--ink-primary)]">Sir.</span>
-              </h1>
-              <p className="text-[14.5px] text-[var(--ink-secondary)] max-w-md mb-8">
-                {activePersonality?.tagline ?? 'Poised, sharp, playful, and charming by default — commanding your ranked models and 8 agent bots.'}
-              </p>
-
-              {/* Floating Primary Command Bar */}
-              <div className="w-full mb-5">{composerEl}</div>
-
-              {/* Single-Row Cute Squishy Jelly Personality Dock (NO 4x2 box soup!) */}
-              <div className="flex flex-wrap items-center justify-center gap-2 max-w-2xl mb-6" role="group" aria-label="Personality modes">
-                {personalities.map((p, idx) => {
-                  const isSel = activePersonalityId === p.id;
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      title={p.tagline}
-                      onClick={() => (active ? updateActive({ personality: p.id }) : createConv(p.id))}
-                      className={`focus-ring jelly-dock-item inline-flex items-center gap-2 pl-1.5 pr-3 py-1 text-xs ${
-                        isSel ? 'jelly-dock-item-active' : 'text-[var(--ink-secondary)]'
-                      }`}
-                    >
-                      <JellyOrb
-                        hue={p.tint_hue}
-                        size={22}
-                        variant={idx % 2 === 0 ? 'a' : 'b'}
-                        mood={isSel ? 'happy' : 'idle'}
-                        showFace={true}
-                      />
-                      <span>{p.id === 'signature' ? 'All Traits' : p.label}</span>
-                    </button>
-                  );
-                })}
+                <div
+                  className="jelly-shelf-line"
+                  style={{
+                    background: `linear-gradient(90deg, transparent 0%, oklch(0.68 0.14 ${activePersonality?.tint_hue ?? 278} / 0.28) 50%, transparent 100%)`,
+                  }}
+                  aria-hidden="true"
+                />
               </div>
 
               {rankedModels.length === 0 && (
                 <button
                   type="button"
                   onClick={onOpenSettings}
-                  className="focus-ring text-xs text-[var(--ink-muted)] hover:text-[var(--ink-primary)] transition underline underline-offset-4 decoration-[rgba(255,255,255,0.2)]"
+                  className="focus-ring mt-6 text-xs text-[var(--ink-muted)] hover:text-[var(--ink-primary)] transition-colors underline underline-offset-4 decoration-[rgba(242,241,238,0.22)]"
                 >
-                  Add a free NVIDIA NIM key (no download) in Settings to enable live replies
+                  Connect a model in Settings to start chatting
                 </button>
               )}
             </div>
@@ -620,9 +696,16 @@ export function ChatView({
                       {streamDraft ? (
                         <MarkdownView content={streamDraft} />
                       ) : (
-                        <span className="text-sm text-[var(--ink-muted)]">
-                          {streamPhase || 'Thinking...'}
-                        </span>
+                        <div className="flex items-center gap-2.5 py-0.5">
+                          <div className="inline-flex items-center gap-1" aria-hidden="true">
+                            <JellyOrb hue={24} size={22} shape="ears" mood="thinking" delay={0} />
+                            <JellyOrb hue={168} size={22} shape="sprout" mood="thinking" delay={-0.25} />
+                            <JellyOrb hue={222} size={22} shape="halo" mood="thinking" delay={-0.5} />
+                          </div>
+                          <span className="text-sm text-[var(--ink-secondary)]">
+                            {streamPhase || 'Thinking...'}
+                          </span>
+                        </div>
                       )}
                     </div>
                   </div>

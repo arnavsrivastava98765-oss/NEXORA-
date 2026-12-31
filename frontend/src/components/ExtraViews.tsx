@@ -76,8 +76,8 @@ export function ResearchView() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div className="text-sm font-medium">{r.query}</div>
-                  <div className="text-[11px] font-mono text-[var(--ink-muted)] mt-0.5">
-                    {r.provider} · {r.status}
+                  <div className="text-xs text-[var(--ink-muted)] mt-0.5">
+                    {r.provider} — {r.status.replace(/_/g, ' ')}
                   </div>
                 </div>
                 <div className="flex gap-2">
@@ -351,31 +351,32 @@ export function SettingsView({
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <JellyOrb
-                    hue={p.id === 'nvidia' ? 128 : p.id === 'ollama' ? 178 : 268}
-                    size={34}
-                    mood={p.verification_status === 'reachable' ? 'happy' : 'idle'}
+                    hue={p.id === 'nvidia' ? 142 : p.id === 'ollama' ? 192 : 262}
+                    size={42}
+                    shape={p.id === 'nvidia' ? 'crown' : p.id === 'ollama' ? 'sprout' : 'ears'}
+                    mood={p.verification_status === 'reachable' || p.configured ? 'happy' : 'idle'}
                   />
                   <div>
                     <div className="text-sm font-medium">
                       {p.label}
                       {p.id === 'nvidia' && (
-                        <span className="ml-2 text-[10.5px] font-mono text-[var(--status-ok)]">recommended · 1 free key</span>
+                        <span className="ml-2 text-xs text-[var(--status-ok)]">Recommended</span>
                       )}
                     </div>
-                    <div className="text-[11px] font-mono text-[var(--ink-muted)] flex items-center gap-1.5">
+                    <div className="text-xs text-[var(--ink-muted)] flex items-center gap-1.5 mt-0.5">
                       <span
                         className="w-1.5 h-1.5 rounded-full inline-block"
                         style={{
                           background:
-                            p.verification_status === 'reachable'
+                            p.verification_status === 'reachable' || p.configured
                               ? 'var(--status-ok)'
                               : p.verification_status === 'error'
                                 ? 'var(--status-err)'
                                 : 'var(--ink-muted)',
                         }}
                       />
-                      {p.verification_status}
-                      {p.secret_source !== 'none' && <span>· stored in {p.secret_source}</span>}
+                      <span>{p.verification_status.replace(/_/g, ' ')}</span>
+                      {p.secret_source !== 'none' && <span className="text-[var(--ink-secondary)]">({p.secret_source})</span>}
                     </div>
                   </div>
                 </div>
@@ -613,7 +614,7 @@ export function SettingsView({
                   <span className="font-medium">{i.label}</span>
                   <span className="ml-2 text-[var(--ink-muted)]">{i.detail}</span>
                 </div>
-                <span className="font-mono text-[11px] text-[var(--ink-muted)] shrink-0">{i.status}</span>
+                <span className="text-xs text-[var(--ink-muted)] shrink-0">{i.status.replace(/_/g, ' ')}</span>
               </div>
             ))}
           </div>
@@ -629,8 +630,8 @@ export function SettingsView({
             <button type="button" onClick={addMcp} className="focus-ring btn-quiet px-3.5 text-xs">Add</button>
           </div>
           {mcpServers.map((s) => (
-            <div key={s.name} className="text-xs font-mono text-[var(--ink-secondary)]">
-              {s.name} ({s.transport}) · {s.status}
+            <div key={s.name} className="text-xs text-[var(--ink-secondary)]">
+              <span className="font-medium text-[var(--ink-primary)]">{s.name}</span> ({s.transport}) — {s.status.replace(/_/g, ' ')}
             </div>
           ))}
         </section>

@@ -1,3 +1,4 @@
+import { motion } from 'framer-motion';
 import {
   Bot,
   Code2,
@@ -187,21 +188,27 @@ export default function App() {
               const Icon = item.icon;
               const active = section === item.id;
               return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setSection(item.id)}
-                  aria-label={item.label}
-                  aria-current={active ? 'page' : undefined}
-                  className={`focus-ring w-full flex items-center justify-center sm:justify-start gap-2.5 rounded-lg px-2 sm:px-2.5 py-2 text-[13px] transition ${
-                    active
-                      ? 'bg-[rgba(255,255,255,0.07)] text-white font-medium'
-                      : 'text-[var(--ink-secondary)] hover:text-white hover:bg-[rgba(255,255,255,0.035)]'
-                  }`}
-                >
-                  <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-[var(--accent)]' : 'text-[var(--ink-muted)]'}`} />
-                  <span className="hidden sm:inline">{item.label}</span>
-                </button>
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setSection(item.id)}
+                aria-label={item.label}
+                aria-current={active ? 'page' : undefined}
+                className={`focus-ring relative w-full flex items-center justify-center sm:justify-start gap-2.5 rounded-lg px-2 sm:px-2.5 py-2 text-[13px] transition-colors ${
+                  active ? 'text-[var(--ink-primary)] font-medium' : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="nav-active-pill"
+                    transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                    className="absolute inset-0 rounded-lg bg-[rgba(242,241,238,0.08)]"
+                    aria-hidden="true"
+                  />
+                )}
+                <Icon className={`relative z-10 w-4 h-4 shrink-0 ${active ? 'text-[var(--ink-primary)]' : 'text-[var(--ink-muted)]'}`} />
+                <span className="relative z-10 hidden sm:inline">{item.label}</span>
+              </button>
               );
             })}
           </div>
@@ -214,7 +221,7 @@ export default function App() {
             title={bootError ? 'Backend offline' : 'Loopback backend online'}
           />
           <span className="hidden sm:inline truncate">
-            {bootError ? 'Backend offline' : session?.cloud_mode ? 'Cloud · Vercel' : session?.loopback_only ? 'Local · 127.0.0.1' : 'Network'}
+            {bootError ? 'Offline' : session?.cloud_mode ? 'Cloud' : session?.loopback_only ? 'Local' : 'Connected'}
           </span>
         </div>
       </nav>

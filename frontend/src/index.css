@@ -1,35 +1,38 @@
 @import "tailwindcss";
 
 @theme {
-  /* Obsidian Hardware + Surgical Iris Accent (Linear / Apple precision) */
-  --bg-canvas: #060608;
-  --bg-rail: #0b0b0e;
-  --bg-surface: #111115;
-  --bg-elevated: #18181d;
-  --bg-input: #0e0e12;
+  /* Warm Obsidian-Graphite Hardware Studio + Alabaster Ink + Sapphire Focus */
+  --bg-canvas: #0d0d0f;
+  --bg-rail: #131316;
+  --bg-surface: #18181c;
+  --bg-elevated: #202025;
+  --bg-input: #121215;
 
-  --border-subtle: rgba(255, 255, 255, 0.075);
-  --border-strong: rgba(255, 255, 255, 0.14);
-  --border-focus: rgba(139, 124, 255, 0.65);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --border-focus: rgba(110, 168, 254, 0.72);
 
-  --ink-primary: #f4f4f6;
-  --ink-secondary: #a1a4b0;
-  --ink-muted: #6e717c;
+  --ink-primary: #f2f1ee;
+  --ink-secondary: #a2a09b;
+  --ink-muted: #706e69;
 
-  --accent: #8b7cff;
-  --accent-strong: #7363f5;
-  --accent-soft: rgba(139, 124, 255, 0.13);
-  --accent-ring: rgba(139, 124, 255, 0.34);
+  --accent: #6ea8fe;
+  --accent-strong: #5393f7;
+  --accent-soft: rgba(110, 168, 254, 0.16);
+  --accent-ring: rgba(110, 168, 254, 0.34);
 
-  --status-ok: #34d399;
-  --status-warn: #f5b942;
-  --status-err: #f87171;
-  --status-info: #60a5fa;
+  --status-ok: #4ade80;
+  --status-warn: #fbbf24;
+  --status-err: #fb7185;
+  --status-info: #6ea8fe;
 
-  --font-display: "Space Grotesk", "Plus Jakarta Sans", system-ui, sans-serif;
-  --font-serif: "Instrument Serif", Georgia, serif;
-  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-display: "Bricolage Grotesque", "Inter", system-ui, sans-serif;
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Custom motion curves (emil-design-eng) */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
 }
 
 * {
@@ -49,12 +52,7 @@ body,
 
 .font-display {
   font-family: var(--font-display);
-  letter-spacing: -0.028em;
-}
-
-.font-serif-italic {
-  font-family: var(--font-serif);
-  font-style: italic;
+  letter-spacing: -0.025em;
 }
 
 code,
@@ -73,14 +71,14 @@ pre,
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.11);
+  background: rgba(242, 241, 238, 0.12);
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(242, 241, 238, 0.24);
 }
 
-/* Clean quiet surface elevation — single hairline, zero muddy stacked glows */
+/* Studio surfaces — declared once with hairline border, zero ghost-card stacks */
 .panel {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
@@ -91,21 +89,25 @@ pre,
   background: var(--bg-elevated);
   border: 1px solid var(--border-strong);
   border-radius: 14px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.48);
 }
 
+/* Tactile button system — explicit properties, crisp :active feedback, pointer-only hover */
 .btn-primary {
-  background: #f4f4f6;
-  color: #09090b;
+  background: var(--ink-primary);
+  color: #111113;
   font-weight: 600;
   border-radius: 999px;
-  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, opacity 140ms ease;
+  transition: transform 150ms var(--ease-out), background-color 140ms ease, opacity 140ms ease;
 }
-.btn-primary:hover:not(:disabled) {
-  background: #ffffff;
-  transform: translateY(-1px);
+@media (hover: hover) and (pointer: fine) {
+  .btn-primary:hover:not(:disabled) {
+    background: #ffffff;
+    transform: translateY(-1px);
+  }
 }
 .btn-primary:active:not(:disabled) {
-  transform: translateY(0px) scale(0.97);
+  transform: translateY(0) scale(0.97);
 }
 .btn-primary:disabled {
   opacity: 0.34;
@@ -113,14 +115,16 @@ pre,
 
 .btn-accent {
   background: var(--accent);
-  color: #09090d;
+  color: #0b0e14;
   font-weight: 600;
   border-radius: 999px;
-  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, opacity 140ms ease;
+  transition: transform 150ms var(--ease-out), background-color 140ms ease, opacity 140ms ease;
 }
-.btn-accent:hover:not(:disabled) {
-  background: #9f92ff;
-  transform: translateY(-1px);
+@media (hover: hover) and (pointer: fine) {
+  .btn-accent:hover:not(:disabled) {
+    background: #8ab8ff;
+    transform: translateY(-1px);
+  }
 }
 .btn-accent:active:not(:disabled) {
   transform: scale(0.97);
@@ -134,12 +138,14 @@ pre,
   color: var(--ink-secondary);
   border: 1px solid var(--border-subtle);
   border-radius: 999px;
-  transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease, transform 150ms var(--ease-out);
 }
-.btn-quiet:hover:not(:disabled) {
-  color: var(--ink-primary);
-  border-color: var(--border-strong);
-  background: rgba(255, 255, 255, 0.04);
+@media (hover: hover) and (pointer: fine) {
+  .btn-quiet:hover:not(:disabled) {
+    color: var(--ink-primary);
+    border-color: var(--border-strong);
+    background: rgba(255, 255, 255, 0.045);
+  }
 }
 .btn-quiet:active:not(:disabled) {
   transform: scale(0.97);
@@ -161,121 +167,173 @@ pre,
   color: var(--ink-muted);
 }
 
-/* Glossy tactile candy-jelly pills for subordinate AI model & role pickers ONLY */
-.jelly-dock-item {
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid var(--border-subtle);
-  transition: transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1), border-color 160ms ease, background-color 160ms ease;
-}
-.jelly-dock-item:hover {
-  background: rgba(255, 255, 255, 0.065);
-  border-color: var(--border-strong);
-  transform: translateY(-2px) scale(1.03, 0.97);
-}
-.jelly-dock-item:active {
-  transform: scale(0.95, 1.04);
-}
-.jelly-dock-item-active {
-  background: rgba(139, 124, 255, 0.14);
-  border-color: rgba(139, 124, 255, 0.52);
-  color: #ffffff;
+/* Open-air studio stage pedestal for cute living JellyOrb companions */
+.jelly-shelf-line {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(242, 241, 238, 0.14) 18%,
+    rgba(242, 241, 238, 0.14) 82%,
+    transparent 100%
+  );
+  height: 1px;
 }
 
-/* Organic 60fps jelly animations reserved strictly for cute subordinate JellyOrb bots */
-@keyframes jelly-morph-a {
+.jelly-seat {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px 4px;
+  border-radius: 14px;
+  background: transparent;
+  border: none;
+  color: var(--ink-secondary);
+  cursor: pointer;
+  transition: color 160ms ease, transform 180ms var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .jelly-seat:hover {
+    color: var(--ink-primary);
+    transform: translateY(-2px);
+  }
+}
+.jelly-seat:active {
+  transform: scale(0.95);
+}
+.jelly-seat-active {
+  color: var(--ink-primary);
+}
+
+/* Organic 60fps living jelly motion — GPU transform & opacity only */
+@keyframes jelly-float-a {
   0%, 100% {
-    border-radius: 56% 44% 44% 56% / 60% 48% 52% 40%;
-    transform: translateY(0px) rotate(0deg);
+    transform: translate3d(0, 0px, 0) scale(1, 1) rotate(-0.8deg);
   }
-  33% {
-    border-radius: 45% 55% 53% 47% / 48% 59% 41% 52%;
-    transform: translateY(-2px) rotate(-1.5deg);
+  28% {
+    transform: translate3d(0, -4px, 0) scale(0.96, 1.045) rotate(1deg);
   }
-  66% {
-    border-radius: 52% 48% 42% 58% / 56% 43% 57% 44%;
-    transform: translateY(1px) rotate(1.5deg);
+  55% {
+    transform: translate3d(0, -1px, 0) scale(1.04, 0.96) rotate(-0.5deg);
+  }
+  78% {
+    transform: translate3d(0, -5px, 0) scale(0.975, 1.028) rotate(0.9deg);
   }
 }
 
-@keyframes jelly-morph-b {
+@keyframes jelly-float-b {
   0%, 100% {
-    border-radius: 47% 53% 57% 43% / 53% 45% 55% 47%;
-    transform: translateY(0px) scale(1);
+    transform: translate3d(0, -1px, 0) scale(1.02, 0.98) rotate(0.7deg);
   }
-  50% {
-    border-radius: 57% 43% 45% 55% / 45% 57% 43% 55%;
-    transform: translateY(-2.5px) scale(1.04, 0.96);
+  35% {
+    transform: translate3d(0, -5.5px, 0) scale(0.955, 1.05) rotate(-1.2deg);
+  }
+  70% {
+    transform: translate3d(0, 0px, 0) scale(1.045, 0.955) rotate(0.5deg);
   }
 }
 
-@keyframes jelly-pulse-think {
+@keyframes jelly-work-bounce {
   0%, 100% {
-    border-radius: 54% 46% 45% 55% / 55% 47% 53% 45%;
-    transform: scale(1);
+    transform: translate3d(0, 0px, 0) scale(1.08, 0.92);
   }
-  50% {
-    border-radius: 43% 57% 55% 45% / 45% 56% 44% 55%;
-    transform: scale(1.08, 0.92);
+  42% {
+    transform: translate3d(0, -8px, 0) scale(0.92, 1.09);
   }
+}
+
+@keyframes jelly-shadow-a {
+  0%, 100% { transform: scaleX(1); opacity: 0.45; }
+  28%, 78% { transform: scaleX(0.76); opacity: 0.28; }
+  55% { transform: scaleX(1.04); opacity: 0.48; }
+}
+
+@keyframes jelly-shadow-work {
+  0%, 100% { transform: scaleX(1.08); opacity: 0.52; }
+  42% { transform: scaleX(0.62); opacity: 0.22; }
 }
 
 @keyframes jelly-blink {
-  0%, 91%, 100% { transform: scaleY(1); }
-  95.5% { transform: scaleY(0.10); }
+  0%, 88%, 94%, 100% { transform: scaleY(1); }
+  91% { transform: scaleY(0.1); }
 }
 
-.jelly-idle-a { animation: jelly-morph-a 5.6s ease-in-out infinite; }
-.jelly-idle-b { animation: jelly-morph-b 4.5s ease-in-out infinite; }
-.jelly-thinking { animation: jelly-pulse-think 1.2s ease-in-out infinite; }
-.jelly-eye { transform-origin: center; animation: jelly-blink 4.2s ease-in-out infinite; }
-
-@media (prefers-reduced-motion: reduce) {
-  .jelly-idle-a,
-  .jelly-idle-b,
-  .jelly-thinking,
-  .jelly-eye {
-    animation: none !important;
-  }
-  .jelly-dock-item,
-  .btn-primary,
-  .btn-accent,
-  .btn-quiet {
-    transition: none !important;
-  }
+@keyframes friday-breathe {
+  0%, 100% { opacity: 0.42; transform: scale(1); }
+  50% { opacity: 0.92; transform: scale(1.18); }
 }
 
-/* Editorial Markdown styling */
+.jelly-float-a { animation: jelly-float-a 4.8s ease-in-out infinite; will-change: transform; }
+.jelly-float-b { animation: jelly-float-b 4.1s ease-in-out infinite; will-change: transform; }
+.jelly-work { animation: jelly-work-bounce 0.85s cubic-bezier(0.34, 1.56, 0.64, 1) infinite; will-change: transform; }
+.jelly-shadow-a { animation: jelly-shadow-a 4.8s ease-in-out infinite; }
+.jelly-shadow-b { animation: jelly-shadow-a 4.1s ease-in-out infinite; }
+.jelly-shadow-work { animation: jelly-shadow-work 0.85s cubic-bezier(0.34, 1.56, 0.64, 1) infinite; }
+.jelly-eye { transform-origin: center; animation: jelly-blink 4.6s ease-in-out infinite; }
+.friday-dot { animation: friday-breathe 1.6s ease-in-out infinite; }
+
+/* Popover reveal (trigger-anchored, never scale(0)) */
+@keyframes popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.popover-in {
+  transform-origin: top right;
+  animation: popover-in 190ms var(--ease-out);
+}
+
+/* Composer subtle top-edge light catch */
+.composer-shell {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 20px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 14px 40px rgba(0, 0, 0, 0.36);
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+.composer-shell:focus-within {
+  border-color: var(--border-focus);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 0 3px var(--accent-soft), 0 14px 40px rgba(0, 0, 0, 0.42);
+}
+
+/* Editorial Markdown styling (65–72ch reading measure) */
 .friday-md {
-  font-size: 0.935rem;
-  line-height: 1.66;
+  font-size: 0.945rem;
+  line-height: 1.68;
   color: var(--ink-primary);
-  max-width: 72ch;
+  max-width: 70ch;
 }
-.friday-md p { margin: 0.55rem 0; }
+.friday-md p { margin: 0.6rem 0; }
 .friday-md p:first-child { margin-top: 0; }
 .friday-md p:last-child { margin-bottom: 0; }
 .friday-md h1, .friday-md h2, .friday-md h3 {
   font-family: var(--font-display);
   font-weight: 600;
-  margin: 1.05rem 0 0.45rem;
+  margin: 1.15rem 0 0.45rem;
   letter-spacing: -0.02em;
 }
-.friday-md ul, .friday-md ol { padding-left: 1.3rem; margin: 0.45rem 0; }
-.friday-md li { margin: 0.25rem 0; }
+.friday-md ul, .friday-md ol { padding-left: 1.35rem; margin: 0.5rem 0; }
+.friday-md li { margin: 0.28rem 0; }
 .friday-md pre {
-  background: #0c0c10;
+  background: #0a0a0c;
   border: 1px solid var(--border-subtle);
-  border-radius: 10px;
-  padding: 0.9rem 1rem;
+  border-radius: 12px;
+  padding: 0.95rem 1.05rem;
   overflow-x: auto;
-  font-size: 0.815rem;
-  margin: 0.75rem 0;
+  font-size: 0.82rem;
+  line-height: 1.55;
+  margin: 0.8rem 0;
 }
 .friday-md :not(pre) > code {
-  background: rgba(255, 255, 255, 0.07);
+  background: rgba(242, 241, 238, 0.08);
   border-radius: 5px;
-  padding: 0.12rem 0.38rem;
+  padding: 0.14rem 0.4rem;
   font-size: 0.85em;
 }
 .friday-md a {
@@ -285,12 +343,33 @@ pre,
 }
 .friday-md blockquote {
   border-left: 2px solid var(--accent);
-  padding-left: 0.9rem;
+  padding-left: 0.95rem;
   color: var(--ink-secondary);
-  margin: 0.6rem 0;
+  margin: 0.65rem 0;
 }
 
 .focus-ring:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .jelly-float-a,
+  .jelly-float-b,
+  .jelly-work,
+  .jelly-shadow-a,
+  .jelly-shadow-b,
+  .jelly-shadow-work,
+  .jelly-eye,
+  .friday-dot,
+  .popover-in {
+    animation: none !important;
+  }
+  .jelly-seat,
+  .btn-primary,
+  .btn-accent,
+  .btn-quiet,
+  .composer-shell {
+    transition: none !important;
+  }
 }

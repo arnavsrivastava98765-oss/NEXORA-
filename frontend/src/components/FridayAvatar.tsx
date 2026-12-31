@@ -20,7 +20,6 @@ const VERTEX_SHADER = /* glsl */ `
   varying vec3 vViewPos;
   varying float vNoise;
 
-  // Compact 3D value noise (fast, smooth, GPU-only)
   float hash(vec3 p) {
     p = fract(p * 0.3183099 + 0.1);
     p *= 17.0;
@@ -42,10 +41,10 @@ const VERTEX_SHADER = /* glsl */ `
 
   float fbm(vec3 p) {
     float v = 0.0;
-    float a = 0.52;
+    float a = 0.50;
     for (int i = 0; i < 4; i++) {
       v += a * noise(p);
-      p = p * 2.04 + vec3(0.17, -0.23, 0.31);
+      p = p * 2.03 + vec3(0.19, -0.21, 0.29);
       a *= 0.48;
     }
     return v;
@@ -53,22 +52,22 @@ const VERTEX_SHADER = /* glsl */ `
 
   void main() {
     vec3 p = position;
-    float t = uTime * (0.34 + uEnergy * 0.65);
-    float n1 = fbm(normalize(p) * 1.65 + vec3(t * 0.42, -t * 0.31, t * 0.25));
-    float n2 = fbm(normalize(p) * 3.1 - vec3(t * 0.28, t * 0.36, -t * 0.2) + n1 * 0.8);
-    float disp = (n1 * 0.62 + n2 * 0.38 - 0.5) * (0.22 + uEnergy * 0.16);
+    float t = uTime * (0.24 + uEnergy * 0.55);
+    float n1 = fbm(normalize(p) * 1.35 + vec3(t * 0.28, -t * 0.20, t * 0.16));
+    float n2 = fbm(normalize(p) * 2.5 - vec3(t * 0.18, t * 0.22, -t * 0.14) + n1 * 0.45);
+    // Crisp architectural silhouette — subtle silky breath instead of bumpy edge noise
+    float disp = (n1 * 0.65 + n2 * 0.35 - 0.5) * (0.048 + uEnergy * 0.085);
 
-    // Subtle pointer attraction pull for living presence
-    vec3 ptrDir = normalize(vec3(uPointer.x * 0.9, uPointer.y * 0.9, 1.0));
+    vec3 ptrDir = normalize(vec3(uPointer.x * 0.72, uPointer.y * 0.72, 1.0));
     float pull = max(0.0, dot(normalize(p), ptrDir));
-    disp += pow(pull, 3.0) * 0.065;
+    disp += pow(pull, 3.6) * 0.028;
 
     vec3 displaced = p + normal * disp;
-    vNoise = n1 * 0.65 + n2 * 0.35;
+    vNoise = n1 * 0.62 + n2 * 0.38;
 
     vec4 mvPos = modelViewMatrix * vec4(displaced, 1.0);
     vViewPos = -mvPos.xyz;
-    vNormal = normalize(normalMatrix * normalize(normal + (displaced - p) * 0.4));
+    vNormal = normalize(normalMatrix * normalize(normal + (displaced - p) * 0.24));
     gl_Position = projectionMatrix * mvPos;
   }
 `;
@@ -87,44 +86,45 @@ const FRAGMENT_SHADER = /* glsl */ `
     vec3 N = normalize(vNormal);
     vec3 V = normalize(vViewPos);
     float ndotv = clamp(dot(N, V), 0.0, 1.0);
-    float fresnel = pow(1.0 - ndotv, 2.65);
-    float coreRim = pow(1.0 - ndotv, 1.35);
+    float fresnel = pow(1.0 - ndotv, 3.4);
+    float satinRim = pow(1.0 - ndotv, 1.65);
 
-    // Sculpted obsidian-chrome base
-    vec3 obsidian = vec3(0.032, 0.032, 0.045);
+    // Anodized dark brushed obsidian-titanium core
+    vec3 obsidian = vec3(0.056, 0.058, 0.066);
+    float brushed = 0.5 + 0.5 * sin(N.y * 62.0 + vNoise * 5.2);
+    float grain = smoothstep(0.28, 0.85, vNoise);
 
-    // Studio key, cool fill, and caustic specular lights
-    vec3 L1 = normalize(vec3(-0.65, 0.78, 0.72));
-    vec3 L2 = normalize(vec3(0.85, -0.35, 0.48));
+    // Broad softbox studio key (top-left) + whisper sapphire edge fill (bottom-right)
+    vec3 L1 = normalize(vec3(-0.55, 0.76, 0.78));
+    vec3 L2 = normalize(vec3(0.84, -0.36, 0.42));
     vec3 H1 = normalize(L1 + V);
     vec3 H2 = normalize(L2 + V);
 
-    float spec1 = pow(max(dot(N, H1), 0.0), 46.0);
-    float spec2 = pow(max(dot(N, H2), 0.0), 22.0);
-    float sheen = smoothstep(0.32, 0.78, vNoise);
+    float diff1 = max(dot(N, L1), 0.0);
+    float specBroad = pow(max(dot(N, H1), 0.0), 14.0);
+    float specSharp = pow(max(dot(N, H1), 0.0), 82.0);
+    float specFill = pow(max(dot(N, H2), 0.0), 18.0);
 
-    // Prismatic chromatic caustic band (subtle, editorial, never neon soup)
-    float band = 0.5 + 0.5 * sin(vNoise * 9.0 + uTime * 0.45);
-    vec3 iris = mix(uAccent, uAccent2, band);
+    float band = 0.5 + 0.5 * sin(vNoise * 6.0 + uTime * 0.28);
+    vec3 edgeTint = mix(uAccent, uAccent2, 0.36 + band * 0.32);
 
     vec3 col = obsidian;
-    col += iris * coreRim * (0.28 + uEnergy * 0.25);
-    col += iris * fresnel * (1.15 + uEnergy * 0.55);
-    col += vec3(0.96, 0.96, 1.0) * spec1 * 1.15;
-    col += uAccent2 * spec2 * 0.55;
-    col += iris * sheen * 0.16;
-
-    // Slight crisp inner horizon lift for liquid glass depth
-    col += vec3(0.92, 0.91, 1.0) * pow(1.0 - ndotv, 5.0) * 0.42;
+    col += vec3(0.11, 0.115, 0.128) * diff1 * (0.72 + brushed * 0.18);
+    col += edgeTint * satinRim * (0.14 + uEnergy * 0.18);
+    col += edgeTint * fresnel * (0.76 + uEnergy * 0.42);
+    col += vec3(0.95, 0.94, 0.92) * specBroad * 0.22;
+    col += vec3(0.98, 0.97, 0.95) * specSharp * 0.58;
+    col += uAccent * specFill * 0.26;
+    col += vec3(0.90, 0.91, 0.94) * grain * 0.065;
+    col += vec3(0.96, 0.96, 0.98) * pow(1.0 - ndotv, 6.2) * 0.34;
 
     gl_FragColor = vec4(col, 1.0);
   }
 `;
 
 /**
- * FRIDAY Living Neural Core — real-time 60fps Three.js GLSL liquid-obsidian
- * sculpture (zero cartoon SVG face). Falls back gracefully to a sleek CSS
- * matte-obsidian specular orb when WebGL is unavailable (e.g. jsdom tests).
+ * FRIDAY Living Neural Core — real-time 60fps Three.js GLSL liquid titanium-obsidian
+ * sculpture (architectural contrast against the cute gummy-glass JellyOrb crew).
  */
 export function FridayAvatar({
   size = 44,
@@ -138,7 +138,6 @@ export function FridayAvatar({
   const [webglOk, setWebglOk] = useState(true);
   stateRef.current = state;
 
-  // Use real WebGL shader on hero / medium orbs (keep tiny icons feather-light)
   const useShader = size >= 96 && webglOk;
 
   useEffect(() => {
@@ -158,14 +157,17 @@ export function FridayAvatar({
     renderer.setPixelRatio(dpr);
     renderer.setSize(size, size);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = 1.06;
     host.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 20);
-    camera.position.z = 3.65;
+    const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 20);
+    camera.position.z = 4.25;
 
-    const geo = new THREE.IcosahedronGeometry(1.0, 48);
+    const group = new THREE.Group();
+    scene.add(group);
+
+    const geo = new THREE.IcosahedronGeometry(0.92, 56);
     const mat = new THREE.ShaderMaterial({
       vertexShader: VERTEX_SHADER,
       fragmentShader: FRAGMENT_SHADER,
@@ -173,14 +175,46 @@ export function FridayAvatar({
         uTime: { value: 0 },
         uEnergy: { value: 0 },
         uPointer: { value: new THREE.Vector2(0, 0) },
-        uAccent: { value: new THREE.Color('#8b7cff') },
-        uAccent2: { value: new THREE.Color('#e0a8ff') },
+        uAccent: { value: new THREE.Color('#6ea8fe') },
+        uAccent2: { value: new THREE.Color('#f2f1ee') },
       },
     });
     const mesh = new THREE.Mesh(geo, mat);
-    scene.add(mesh);
+    group.add(mesh);
 
-    const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    // Precision machined gyroscopic orbital rings (executive architectural signature)
+    const ringGeo1 = new THREE.TorusGeometry(1.18, 0.011, 16, 128);
+    const ringMat1 = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#d7d9e0'),
+      transparent: true,
+      opacity: 0.42,
+    });
+    const ring1 = new THREE.Mesh(ringGeo1, ringMat1);
+    ring1.rotation.x = Math.PI * 0.39;
+    ring1.rotation.y = -0.28;
+    group.add(ring1);
+
+    const ringGeo2 = new THREE.TorusGeometry(1.31, 0.008, 12, 128);
+    const ringMat2 = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#6ea8fe'),
+      transparent: true,
+      opacity: 0.28,
+    });
+    const ring2 = new THREE.Mesh(ringGeo2, ringMat2);
+    ring2.rotation.x = Math.PI * 0.56;
+    ring2.rotation.y = 0.42;
+    group.add(ring2);
+
+    // Subtle precision node spark orbiting the outer sapphire ring
+    const sparkGeo = new THREE.SphereGeometry(0.026, 12, 12);
+    const sparkMat = new THREE.MeshBasicMaterial({ color: new THREE.Color('#f2f1ee') });
+    const spark = new THREE.Mesh(sparkGeo, sparkMat);
+    spark.position.set(1.31, 0, 0);
+    ring2.add(spark);
+
+    const prefersReduced =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const targetPtr = new THREE.Vector2(0, 0);
     const onMove = (e: PointerEvent) => {
       const rect = host.getBoundingClientRect();
@@ -197,7 +231,7 @@ export function FridayAvatar({
     const tick = (now: number) => {
       const elapsed = prefersReduced ? 0.4 : (now - t0) / 1000;
       const st = stateRef.current;
-      const targetEnergy = st === 'streaming' ? 1.0 : st === 'alert' ? 0.6 : 0.0;
+      const targetEnergy = st === 'streaming' ? 1.0 : st === 'alert' ? 0.65 : 0.0;
       energy += (targetEnergy - energy) * 0.06;
 
       mat.uniforms.uTime.value = elapsed;
@@ -205,19 +239,34 @@ export function FridayAvatar({
       mat.uniforms.uPointer.value.lerp(targetPtr, 0.06);
 
       if (st === 'alert') {
-        mat.uniforms.uAccent.value.lerp(new THREE.Color('#f87171'), 0.08);
+        mat.uniforms.uAccent.value.lerp(new THREE.Color('#fb7185'), 0.08);
         mat.uniforms.uAccent2.value.lerp(new THREE.Color('#fbbf24'), 0.08);
+        ringMat2.color.lerp(new THREE.Color('#fb7185'), 0.08);
+        ringMat2.opacity = 0.42;
       } else if (st === 'streaming') {
-        mat.uniforms.uAccent.value.lerp(new THREE.Color('#a78bfa'), 0.08);
-        mat.uniforms.uAccent2.value.lerp(new THREE.Color('#f0abfc'), 0.08);
+        mat.uniforms.uAccent.value.lerp(new THREE.Color('#6ea8fe'), 0.08);
+        mat.uniforms.uAccent2.value.lerp(new THREE.Color('#bae6fd'), 0.08);
+        ringMat2.color.lerp(new THREE.Color('#6ea8fe'), 0.08);
+        ringMat2.opacity = 0.56;
       } else {
-        mat.uniforms.uAccent.value.lerp(new THREE.Color('#8b7cff'), 0.05);
-        mat.uniforms.uAccent2.value.lerp(new THREE.Color('#e0a8ff'), 0.05);
+        mat.uniforms.uAccent.value.lerp(new THREE.Color('#6ea8fe'), 0.05);
+        mat.uniforms.uAccent2.value.lerp(new THREE.Color('#f2f1ee'), 0.05);
+        ringMat2.color.lerp(new THREE.Color('#6ea8fe'), 0.05);
+        ringMat2.opacity = 0.28;
       }
 
       if (!prefersReduced) {
-        mesh.rotation.y = elapsed * 0.16 + mat.uniforms.uPointer.value.x * 0.3;
-        mesh.rotation.x = Math.sin(elapsed * 0.12) * 0.15 - mat.uniforms.uPointer.value.y * 0.25;
+        const px = mat.uniforms.uPointer.value.x;
+        const py = mat.uniforms.uPointer.value.y;
+        const spinBoost = st === 'streaming' ? 1.85 : 1.0;
+        mesh.rotation.y = elapsed * 0.14 * spinBoost + px * 0.26;
+        mesh.rotation.x = Math.sin(elapsed * 0.11) * 0.10 - py * 0.18;
+        ring1.rotation.z = elapsed * 0.18 * spinBoost;
+        ring1.rotation.x = Math.PI * 0.39 - py * 0.24;
+        ring1.rotation.y = -0.28 + px * 0.24;
+        ring2.rotation.z = -elapsed * 0.26 * spinBoost;
+        ring2.rotation.x = Math.PI * 0.56 + py * 0.18;
+        ring2.rotation.y = 0.42 - px * 0.2;
       }
 
       renderer.render(scene, camera);
@@ -232,6 +281,12 @@ export function FridayAvatar({
       window.removeEventListener('pointermove', onMove);
       geo.dispose();
       mat.dispose();
+      ringGeo1.dispose();
+      ringMat1.dispose();
+      ringGeo2.dispose();
+      ringMat2.dispose();
+      sparkGeo.dispose();
+      sparkMat.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === host) {
         host.removeChild(renderer.domElement);
@@ -241,10 +296,10 @@ export function FridayAvatar({
 
   const fallbackGrad =
     state === 'alert'
-      ? 'radial-gradient(circle at 32% 28%, #fde68a 0%, #ef4444 36%, #18080b 78%, #070709 100%)'
+      ? 'radial-gradient(circle at 32% 28%, #fde68a 0%, #fb7185 36%, #1f0a0e 78%, #0d0d0f 100%)'
       : state === 'streaming'
-        ? 'radial-gradient(circle at 32% 28%, #fdf4ff 0%, #a78bfa 34%, #1a1230 74%, #07070a 100%)'
-        : 'radial-gradient(circle at 32% 26%, #f4f4f6 0%, #8b7cff 28%, #151422 68%, #070709 100%)';
+        ? 'radial-gradient(circle at 30% 24%, #f2f1ee 0%, #6ea8fe 32%, #131c2b 74%, #0d0d0f 100%)'
+        : 'radial-gradient(circle at 30% 24%, #f2f1ee 0%, #8692a6 26%, #1c1d21 66%, #0d0d0f 100%)';
 
   return (
     <div
@@ -261,15 +316,15 @@ export function FridayAvatar({
           className="w-full h-full rounded-full"
           style={{
             background: fallbackGrad,
-            border: '1px solid rgba(255,255,255,0.16)',
-            boxShadow: 'inset 0 1px 4px rgba(255,255,255,0.35), 0 8px 24px rgba(0,0,0,0.55)',
+            border: '1px solid rgba(242,241,238,0.18)',
+            boxShadow: 'inset 0 1px 4px rgba(255,255,255,0.38), 0 8px 22px rgba(0,0,0,0.48)',
           }}
         />
       )}
       {showTelemetry && state === 'streaming' && (
         <span
           aria-hidden="true"
-          className="absolute -bottom-1 w-2 h-2 rounded-full bg-[var(--accent)] animate-pulse"
+          className="friday-dot absolute -bottom-1 w-2 h-2 rounded-full bg-[var(--accent)]"
         />
       )}
     </div>
