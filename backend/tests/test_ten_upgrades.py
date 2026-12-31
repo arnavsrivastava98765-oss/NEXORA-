@@ -105,3 +105,14 @@ def test_auth_scrypt_and_signed_cookie_and_vault_honesty(client: TestClient) -> 
     r_stat = client.get("/api/v1/auth/status")
     assert r_stat.status_code == 200
     assert r_stat.json()["signed_in"] is False
+
+
+def test_request_scoped_byok_secrets_override_and_reset() -> None:
+    from app.core.secrets import get_secret, use_request_secrets
+
+    cfg = Settings(nvidia_api_key="server-key-placeholder")
+    assert get_secret("nvidia", cfg)[0] == "server-key-placeholder"
+    with use_request_secrets({"nvidia": "user-byok-key"}):
+        assert get_secret("nvidia", cfg)[0] == "user-byok-key"
+    # Always resets cleanly after request scope exits
+    assert get_secret("nvidia", cfg)[0] == "server-key-placeholder"

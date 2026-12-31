@@ -3,10 +3,13 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import logging
 import secrets
 import time
 
 from app.core.config import Settings
+
+logger = logging.getLogger(__name__)
 
 AUTH_COOKIE_NAME = "nexora_session"
 SESSION_TTL_SECONDS = 60 * 60 * 24 * 14  # 14 days
@@ -119,3 +122,25 @@ def decrypt_user_secret(ciphertext: str, settings: Settings) -> str:
     if not ok:
         raise RuntimeError(reason)
     return _fernet(settings).decrypt(ciphertext.encode("ascii")).decode("utf-8")
+
+
+def load_user_secrets_map(db, user_id: str | None, settings: Settings) -> dict[str, str]:  # type: ignore[no-untyped-def]
+    """Decrypt all saved BYOK keys for a signed-in user into a request-local dict."""
+    if not user_id:
+        return {}
+    ok, _reason = vault_available(settings)
+    if not ok:
+        return {}
+    from app.models.entities import UserSecret
+
+    rows = db.query(UserSecret).filter(UserSecret.user_id == user_id).all()
+    out: dict[str, str] = {}
+    for row in rows:
+        try:
+            val = decrypt_user_secret(row.ciphertext, settings).strip()
+            if val:
+                out[row.slot] = val
+        except Exception as exc:
+            logger.warning("Skipping undecryptable BYOK slot %s: %s", row.slot, type(exc).__name__)
+            continue
+    return out

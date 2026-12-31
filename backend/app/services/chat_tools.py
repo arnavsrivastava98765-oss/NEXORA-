@@ -11,7 +11,7 @@ from app.core.config import Settings
 from app.core.logging import redact_string
 from app.integrations.research import run_web_research
 from app.models.entities import McpServerConfig, Project
-from app.services.memory import search_memories
+from app.services.memory import fetch_embedding, search_memories
 from app.services.workspace import list_tree, read_workspace_file
 
 logger = logging.getLogger(__name__)
@@ -43,8 +43,9 @@ async def run_in_chat_tools(
     trace: list[dict[str, Any]] = []
     blocks: list[str] = []
 
-    # 1. Persistent Memory Recall (always fast & owner-isolated)
-    memories = search_memories(db, owner_id, prompt, limit=5)
+    # 1. Persistent Memory Recall (hybrid dense vector + TF-IDF cosine, owner-isolated)
+    q_emb = await fetch_embedding(prompt, settings)
+    memories = search_memories(db, owner_id, prompt, query_embedding=q_emb, limit=5)
     if memories:
         mem_lines = [f"- [{m['category']}] {m['content']}" for m in memories]
         blocks.append("Tool `memory_recall`:\n" + "\n".join(mem_lines))

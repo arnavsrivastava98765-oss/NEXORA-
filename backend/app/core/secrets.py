@@ -2,12 +2,35 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Literal
 
 from app.core.config import Settings
 
 logger = logging.getLogger(__name__)
+
+_request_secret_overrides: ContextVar[dict[str, str] | None] = ContextVar(
+    "nexora_request_secret_overrides", default=None
+)
+
+
+@contextmanager
+def use_request_secrets(overrides: dict[str, str] | None) -> Iterator[None]:
+    """Scope decrypted per-user BYOK secrets to the current async request/task only."""
+    if not overrides:
+        yield
+        return
+    token = _request_secret_overrides.set(dict(overrides))
+    try:
+        yield
+    finally:
+        try:
+            _request_secret_overrides.reset(token)
+        except ValueError:
+            _request_secret_overrides.set(None)
 
 KEYRING_SERVICE = "nexora-friday-edition"
 
@@ -50,6 +73,11 @@ def get_secret(name: str, settings: Settings) -> tuple[str | None, SecretSource]
     env_key = SECRET_ENV_MAP.get(name)
     if not env_key:
         raise ValueError(f"Unknown secret slot: {name}")
+
+    # Per-user decrypted BYOK override (request-scoped ContextVar; never mutates os.environ)
+    user_map = _request_secret_overrides.get()
+    if user_map and name in user_map and user_map[name].strip():
+        return user_map[name].strip(), "env"
 
     # Prefer process environment / pydantic settings (.env)
     env_val = os.environ.get(env_key, "").strip()

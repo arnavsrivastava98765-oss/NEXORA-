@@ -6,9 +6,12 @@ import re
 from collections import Counter
 from typing import Any
 
+import httpx
 from sqlalchemy.orm import Session
 
+from app.core.config import Settings
 from app.core.logging import redact_string
+from app.core.secrets import get_secret
 from app.models.entities import MemoryItem
 
 _TOKEN_RE = re.compile(r"[a-z0-9_]{2,32}")
@@ -172,3 +175,58 @@ def format_memories_for_prompt(memories: list[dict[str, Any]]) -> str:
         lines.append(f"- [{m['category']}] {m['content'][:400]}")
     lines.append("=== END MEMORY ===")
     return "\n".join(lines)
+
+
+async def fetch_embedding(text: str, settings: Settings) -> list[float] | None:
+    """
+    Generate a dense embedding vector using any configured cloud provider key
+    (OpenAI -> Gemini -> NVIDIA NIM). Fails soft to None so TF-IDF recall always works.
+    """
+    cleaned = (text or "").strip()[:2000]
+    if len(cleaned) < 3:
+        return None
+    timeout = httpx.Timeout(6.0, connect=3.5)
+    try:
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
+            openai_key, _ = get_secret("openai", settings)
+            if openai_key:
+                r = await client.post(
+                    f"{settings.openai_base_url.rstrip('/')}/embeddings",
+                    headers={"Authorization": f"Bearer {openai_key}"},
+                    json={"model": "text-embedding-3-small", "input": cleaned},
+                )
+                if r.status_code == 200:
+                    vec = ((r.json().get("data") or [{}])[0]).get("embedding")
+                    if isinstance(vec, list) and vec:
+                        return [float(x) for x in vec[:1536]]
+
+            gemini_key, _ = get_secret("gemini", settings)
+            if gemini_key:
+                r = await client.post(
+                    f"{settings.gemini_base_url.rstrip('/')}/models/text-embedding-004:embedContent",
+                    headers={"x-goog-api-key": gemini_key},
+                    json={"content": {"parts": [{"text": cleaned}]}},
+                )
+                if r.status_code == 200:
+                    vec = (r.json().get("embedding") or {}).get("values")
+                    if isinstance(vec, list) and vec:
+                        return [float(x) for x in vec[:1536]]
+
+            nvidia_key, _ = get_secret("nvidia", settings)
+            if nvidia_key:
+                r = await client.post(
+                    f"{settings.nvidia_base_url.rstrip('/')}/embeddings",
+                    headers={"Authorization": f"Bearer {nvidia_key}"},
+                    json={
+                        "model": "nvidia/nv-embedqa-e5-v5",
+                        "input": [cleaned],
+                        "input_type": "passage",
+                    },
+                )
+                if r.status_code == 200:
+                    vec = ((r.json().get("data") or [{}])[0]).get("embedding")
+                    if isinstance(vec, list) and vec:
+                        return [float(x) for x in vec[:1536]]
+    except Exception:
+        return None
+    return None

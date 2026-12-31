@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import logging
+import re
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -86,25 +88,94 @@ async def run_code_in_cloud_sandbox(
                     json={"language": "python" if lang == "python" else "javascript", "code": bounded_code, "timeout_s": bounded_timeout},
                 )
             else:
-                # E2B REST sandbox create -> fail clearly if plan/API shape differs
-                resp = await client.post(
+                # E2B code-interpreter REST lifecycle: create -> POST /execute -> always DELETE
+                create_resp = await client.post(
                     "https://api.e2b.dev/sandboxes",
                     headers={"X-API-Key": settings.e2b_api_key.strip()},
-                    json={"templateID": "base", "timeout": bounded_timeout, "metadata": {"app": "nexora"}},
+                    json={
+                        "templateID": "code-interpreter-v1",
+                        "timeout": max(30, bounded_timeout + 15),
+                        "metadata": {"app": "nexora"},
+                    },
                 )
-                if resp.status_code >= 400:
-                    raise RuntimeError(f"E2B returned HTTP {resp.status_code}: {redact_string(resp.text[:240])}")
-                data = resp.json()
+                if create_resp.status_code >= 400:
+                    raise RuntimeError(
+                        f"E2B returned HTTP {create_resp.status_code}: {redact_string(create_resp.text[:240])}"
+                    )
+                data = create_resp.json()
                 sb_id = str(data.get("sandboxID") or data.get("sandboxId") or "").strip()
-                return {
-                    "status": "provisioned",
-                    "provider": "e2b",
-                    "sandbox_id": sb_id,
-                    "stdout": "",
-                    "stderr": "E2B sandbox provisioned; wire the E2B code-interpreter runtime URL to stream execution output.",
-                    "exit_code": None,
-                    "duration_ms": int((time.monotonic() - t0) * 1000),
-                }
+                domain = str(data.get("domain") or "e2b.app").strip().lower()
+                if not re.fullmatch(r"[A-Za-z0-9-]+", sb_id):
+                    raise RuntimeError("E2B returned an invalid sandbox ID.")
+                if domain not in {"e2b.app", "e2b.dev"}:
+                    raise RuntimeError(f"Blocked unexpected E2B sandbox domain: {domain}")
+                exec_headers: dict[str, str] = {"Content-Type": "application/json"}
+                access_tok = str(data.get("envdAccessToken") or "").strip()
+                if access_tok:
+                    exec_headers["X-Access-Token"] = access_tok
+                try:
+                    exec_url = f"https://49999-{sb_id}.{domain}/execute"
+                    exec_resp = await client.post(
+                        exec_url,
+                        headers=exec_headers,
+                        json={
+                            "code": bounded_code,
+                            "language": "python" if lang == "python" else "javascript",
+                        },
+                    )
+                    dur = int((time.monotonic() - t0) * 1000)
+                    if exec_resp.status_code >= 400:
+                        return {
+                            "status": "error",
+                            "provider": "e2b",
+                            "sandbox_id": sb_id,
+                            "stdout": "",
+                            "stderr": f"E2B execute HTTP {exec_resp.status_code}: {redact_string(exec_resp.text[:240])}",
+                            "exit_code": None,
+                            "duration_ms": dur,
+                        }
+                    out_lines: list[str] = []
+                    err_lines: list[str] = []
+                    has_err = False
+                    for line in exec_resp.text.splitlines():
+                        line = line.strip()
+                        if not line:
+                            continue
+                        try:
+                            ev = json.loads(line)
+                        except json.JSONDecodeError:
+                            out_lines.append(line)
+                            continue
+                        etype = str(ev.get("type") or "").lower()
+                        if etype == "stdout" and ev.get("text"):
+                            out_lines.append(str(ev["text"]))
+                        elif etype == "stderr" and ev.get("text"):
+                            err_lines.append(str(ev["text"]))
+                        elif etype == "error":
+                            has_err = True
+                            err_lines.append(
+                                f"{ev.get('name', 'Error')}: {ev.get('value', '')}"
+                            )
+                        elif etype in {"result", "text"} and ev.get("text"):
+                            out_lines.append(str(ev["text"]))
+                    cap = settings.nexora_sandbox_max_output_bytes
+                    return {
+                        "status": "error" if has_err else "complete",
+                        "provider": "e2b",
+                        "sandbox_id": sb_id,
+                        "stdout": "".join(out_lines)[:cap],
+                        "stderr": "\n".join(err_lines)[:cap],
+                        "exit_code": 1 if has_err else 0,
+                        "duration_ms": dur,
+                    }
+                finally:
+                    try:
+                        await client.delete(
+                            f"https://api.e2b.dev/sandboxes/{sb_id}",
+                            headers={"X-API-Key": settings.e2b_api_key.strip()},
+                        )
+                    except Exception as del_exc:
+                        logger.warning("Failed to delete E2B sandbox %s: %s", sb_id, type(del_exc).__name__)
 
             dur = int((time.monotonic() - t0) * 1000)
             if resp.status_code >= 400:

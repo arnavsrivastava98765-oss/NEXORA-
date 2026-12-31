@@ -31,6 +31,7 @@ from app.core.secrets import (
     delete_secret_from_keyring,
     get_secret_status,
     set_secret_in_keyring,
+    use_request_secrets,
 )
 from app.core.security import (
     SecurityError,
@@ -86,6 +87,7 @@ from app.services.auth_vault import (
     SESSION_TTL_SECONDS,
     encrypt_user_secret,
     hash_password,
+    load_user_secrets_map,
     sign_session_cookie,
     vault_available,
     verify_password,
@@ -95,6 +97,7 @@ from app.services.chat_tools import run_in_chat_tools
 from app.services.cloud_sandbox import get_cloud_sandbox_status, run_code_in_cloud_sandbox
 from app.services.memory import (
     extract_remember_fact,
+    fetch_embedding,
     search_memories,
     store_memory,
 )
@@ -175,27 +178,36 @@ def _set_pref(db: Session, key: str, value: Any) -> None:
     db.commit()
 
 
-async def _discover_for_provider(adapter: ProviderAdapter, *, force: bool = False) -> tuple[list[ModelInfo], str | None]:
+async def _discover_for_provider(
+    adapter: ProviderAdapter,
+    *,
+    force: bool = False,
+    bypass_cache: bool = False,
+) -> tuple[list[ModelInfo], str | None]:
     pid = adapter.id
-    cached = _model_cache.get(pid)
-    if not force and cached:
-        ttl = _CACHE_TTL_S if cached[1] else _ERROR_CACHE_TTL_S
-        if (time.monotonic() - cached[0]) < ttl:
-            last_v = _provider_verification.get(pid)
-            return cached[1], (last_v[1] if last_v and last_v[0] == "error" else None)
+    if not bypass_cache:
+        cached = _model_cache.get(pid)
+        if not force and cached:
+            ttl = _CACHE_TTL_S if cached[1] else _ERROR_CACHE_TTL_S
+            if (time.monotonic() - cached[0]) < ttl:
+                last_v = _provider_verification.get(pid)
+                return cached[1], (last_v[1] if last_v and last_v[0] == "error" else None)
     st = adapter.status()
     if not st.configured:
-        _provider_verification[pid] = ("not_configured", None)
+        if not bypass_cache:
+            _provider_verification[pid] = ("not_configured", None)
         return [], None
     try:
         models = await adapter.list_models()
-        _model_cache[pid] = (time.monotonic(), models)
-        _provider_verification[pid] = ("reachable", None)
+        if not bypass_cache:
+            _model_cache[pid] = (time.monotonic(), models)
+            _provider_verification[pid] = ("reachable", None)
         return models, None
     except Exception as exc:
         err_str = redact_string(str(exc))[:300]
-        _model_cache[pid] = (time.monotonic(), [])
-        _provider_verification[pid] = ("error", err_str)
+        if not bypass_cache:
+            _model_cache[pid] = (time.monotonic(), [])
+            _provider_verification[pid] = ("error", err_str)
         return [], err_str
 
 
@@ -529,22 +541,25 @@ def list_providers(
 @router.post("/providers/{provider_id}/discover")
 async def discover_provider_models(
     provider_id: ProviderId,
+    request: Request,
     settings: Settings = Depends(get_settings),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    adapters = build_adapters(settings, _get_provider_overrides(db))
-    ad = adapters.get(provider_id)
-    if not ad:
-        raise HTTPException(404, "Unknown provider.")
-    st = ad.status()
-    if not st.configured:
-        return {
-            "provider": provider_id,
-            "verification_status": "not_configured",
-            "models": [],
-            "error": f"{st.label} is not configured.",
-        }
-    models, err = await _discover_for_provider(ad, force=True)
+    user_secrets = load_user_secrets_map(db, getattr(request.state, "user_id", None), settings)
+    with use_request_secrets(user_secrets):
+        adapters = build_adapters(settings, _get_provider_overrides(db))
+        ad = adapters.get(provider_id)
+        if not ad:
+            raise HTTPException(404, "Unknown provider.")
+        st = ad.status()
+        if not st.configured:
+            return {
+                "provider": provider_id,
+                "verification_status": "not_configured",
+                "models": [],
+                "error": f"{st.label} is not configured.",
+            }
+        models, err = await _discover_for_provider(ad, force=True, bypass_cache=bool(user_secrets))
     if err:
         return {
             "provider": provider_id,
@@ -930,6 +945,7 @@ async def stream_conversation(
     if not conv:
         raise HTTPException(404, "Conversation not found.")
 
+    user_secrets = load_user_secrets_map(db, getattr(request.state, "user_id", None), settings)
     adapters = build_adapters(settings, _get_provider_overrides(db))
     target_provider = (body.provider or conv.provider or "auto").strip()
     target_model = (body.model or conv.model or "auto").strip()
@@ -966,38 +982,49 @@ async def stream_conversation(
             for a in text_atts[:5]
         )
 
-    # Detect explicit "Remember that ..." memory saves for this visitor/account
+    # Detect explicit "Remember that ..." memory saves for this visitor/account (+ optional vector embedding)
     owner_key = _owner_id(request)
     remembered_fact = extract_remember_fact(body.content)
     if remembered_fact:
         try:
-            store_memory(db, owner_key, remembered_fact, category="fact", source="chat")
+            with use_request_secrets(user_secrets):
+                mem_emb = await fetch_embedding(remembered_fact, settings)
+            store_memory(
+                db,
+                owner_key,
+                remembered_fact,
+                category="fact",
+                source="chat",
+                embedding=mem_emb,
+            )
         except ValueError:
             pass
 
-    # Bounded read-only in-chat tool calling (memory recall, SSRF-safe web search, local workspace read, MCP meta)
+    # Bounded read-only in-chat tool calling (hybrid vector/TF-IDF memory, SSRF-safe web search, local workspace read, MCP meta)
     active_proj = get_active_project(db)
-    tool_block, tool_trace = await run_in_chat_tools(
-        body.content,
-        owner_id=owner_key,
-        settings=settings,
-        db=db,
-        active_project=active_proj,
-    )
+    with use_request_secrets(user_secrets):
+        tool_block, tool_trace = await run_in_chat_tools(
+            body.content,
+            owner_id=owner_key,
+            settings=settings,
+            db=db,
+            active_project=active_proj,
+        )
 
     messages_payload = [{"role": m.role, "content": m.content} for m in history_rows]
     user_text = body.content + (f"\n\n{att_block}" if att_block else "")
     messages_payload.append({"role": "user", "content": user_text})
 
-    # Discover ALL models across ALL configured providers so FRIDAY has full live access
+    # Discover ALL models across ALL configured providers (scoped to signed-in BYOK keys when present)
     routed_role: RoutingRole = select_chat_role(body.content)
     discovered: list[ModelInfo] = []
-    for _pid, ad in adapters.items():
-        st = ad.status()
-        if not st.configured:
-            continue
-        models, _ = await _discover_for_provider(ad, force=False)
-        discovered.extend(models)
+    with use_request_secrets(user_secrets):
+        for _pid, ad in adapters.items():
+            st = ad.status()
+            if not st.configured:
+                continue
+            models, _ = await _discover_for_provider(ad, force=False, bypass_cache=bool(user_secrets))
+            discovered.extend(models)
 
     raw_overrides = _get_pref(db, "role_overrides", {})
     ov_map = sanitize_role_overrides(raw_overrides)
@@ -1204,16 +1231,17 @@ async def stream_conversation(
         if team_roles and leader_ranked:
             # Leader judges difficulty and splits request across 2..8 specialists adaptively
             yield _sse("thinking", {"provider": "supervisor", "model": leader_ranked[0].id, "stage": "Judging difficulty & planning..."})
-            assignments = await decompose_task_with_leader(
-                prompt_text,
-                team_roles,
-                leader_ranked,
-                adapters,
-                sf,
-                settings,
-                max_workers=max_squad_workers,
-                allow_full_squad=allow_full_squad,
-            )
+            with use_request_secrets(user_secrets):
+                assignments = await decompose_task_with_leader(
+                    prompt_text,
+                    team_roles,
+                    leader_ranked,
+                    adapters,
+                    sf,
+                    settings,
+                    max_workers=max_squad_workers,
+                    allow_full_squad=allow_full_squad,
+                )
             leader_top = (leader_ranked[0].provider, leader_ranked[0].id)
             with sf() as adb:
                 team_plan = assign_models_to_subtasks(
@@ -1240,15 +1268,16 @@ async def stream_conversation(
                         "workers": [{"role": r, "subtask": sub[:140], "status": "running"} for r, sub, _ in team_plan],
                     },
                 )
-                drafts = await run_team_drafts(
-                    team_plan,
-                    prompt_text,
-                    messages_payload,
-                    adapters,
-                    sf,
-                    settings,
-                    resolved_personality,
-                )
+                with use_request_secrets(user_secrets):
+                    drafts = await run_team_drafts(
+                        team_plan,
+                        prompt_text,
+                        messages_payload,
+                        adapters,
+                        sf,
+                        settings,
+                        resolved_personality,
+                    )
                 squad_summary = [
                     {
                         "role": d["role"],
@@ -1277,34 +1306,35 @@ async def stream_conversation(
             err_msg = None
             t0 = time.monotonic()
             try:
-                async for ch in adapter.stream_chat(
-                    ChatPayload(
-                        model=mid,
-                        messages=active_messages,
-                        system_prompt=active_sys_prompt,
-                        temperature=body.temperature,
-                        max_tokens=effective_max_tokens,
-                        extra={"fast_chat": effective_fast_chat},
-                        images=image_atts,
-                    )
-                ):
-                    if await request.is_disconnected():
-                        status = "cancelled"
-                        break
-                    if ch.error:
-                        raise ProviderError(ch.error, provider=pid, retryable=False)
-                    if ch.thinking and not assistant_parts:
-                        yield _sse("thinking", {"provider": pid, "model": mid})
-                    if ch.delta:
-                        assistant_parts.append(ch.delta)
-                        yield _sse("delta", {"text": ch.delta})
-                    if ch.usage:
-                        usage_dict = {
-                            "prompt_tokens": ch.usage.prompt_tokens,
-                            "completion_tokens": ch.usage.completion_tokens,
-                            "total_tokens": ch.usage.total_tokens,
-                            "cost_usd": ch.usage.cost_usd,
-                        }
+                with use_request_secrets(user_secrets):
+                    async for ch in adapter.stream_chat(
+                        ChatPayload(
+                            model=mid,
+                            messages=active_messages,
+                            system_prompt=active_sys_prompt,
+                            temperature=body.temperature,
+                            max_tokens=effective_max_tokens,
+                            extra={"fast_chat": effective_fast_chat},
+                            images=image_atts,
+                        )
+                    ):
+                        if await request.is_disconnected():
+                            status = "cancelled"
+                            break
+                        if ch.error:
+                            raise ProviderError(ch.error, provider=pid, retryable=False)
+                        if ch.thinking and not assistant_parts:
+                            yield _sse("thinking", {"provider": pid, "model": mid})
+                        if ch.delta:
+                            assistant_parts.append(ch.delta)
+                            yield _sse("delta", {"text": ch.delta})
+                        if ch.usage:
+                            usage_dict = {
+                                "prompt_tokens": ch.usage.prompt_tokens,
+                                "completion_tokens": ch.usage.completion_tokens,
+                                "total_tokens": ch.usage.total_tokens,
+                                "cost_usd": ch.usage.cost_usd,
+                            }
                 if status == "cancelled":
                     break
                 dur = int((time.monotonic() - t0) * 1000)
@@ -2255,20 +2285,30 @@ class MemoryCreateRequest(BaseModel):
 
 
 @router.get("/memory")
-def list_memories_route(
+async def list_memories_route(
     request: Request,
     q: str = Query(default="", max_length=200),
+    settings: Settings = Depends(get_settings),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
-    return search_memories(db, _owner_id(request), q, limit=12 if q.strip() else 12)
+    user_secrets = load_user_secrets_map(db, getattr(request.state, "user_id", None), settings)
+    q_emb = None
+    if q.strip():
+        with use_request_secrets(user_secrets):
+            q_emb = await fetch_embedding(q, settings)
+    return search_memories(db, _owner_id(request), q, query_embedding=q_emb, limit=12)
 
 
 @router.post("/memory", status_code=201)
-def create_memory_route(
+async def create_memory_route(
     body: MemoryCreateRequest,
     request: Request,
+    settings: Settings = Depends(get_settings),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    user_secrets = load_user_secrets_map(db, getattr(request.state, "user_id", None), settings)
+    with use_request_secrets(user_secrets):
+        emb = await fetch_embedding(body.content, settings)
     try:
         item = store_memory(
             db,
@@ -2277,6 +2317,7 @@ def create_memory_route(
             category=body.category,
             source="manual",
             tags=body.tags,
+            embedding=emb,
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
@@ -2325,15 +2366,18 @@ def get_model_benchmarks(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
 @router.post("/models/benchmarks/run")
 async def trigger_model_benchmarks(
     body: BenchmarkRunRequest,
+    request: Request,
     settings: Settings = Depends(get_settings),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
+    user_secrets = load_user_secrets_map(db, getattr(request.state, "user_id", None), settings)
     adapters = build_adapters(settings, _get_provider_overrides(db))
     discovered: list[ModelInfo] = []
-    for ad in adapters.values():
-        if ad.status().configured:
-            models, _ = await _discover_for_provider(ad, force=False)
-            discovered.extend(models)
+    with use_request_secrets(user_secrets):
+        for ad in adapters.values():
+            if ad.status().configured:
+                models, _ = await _discover_for_provider(ad, force=False, bypass_cache=bool(user_secrets))
+                discovered.extend(models)
     raw_ov = _get_pref(db, "role_overrides", {})
     ov_map = sanitize_role_overrides(raw_ov)
     ranked = rank_models_for_role(discovered, "CHAT", db, mode=body.routing_mode, role_override=ov_map.get("CHAT"))
@@ -2342,7 +2386,8 @@ async def trigger_model_benchmarks(
     if not pool:
         raise HTTPException(503, "No configured models available to benchmark.")
     db.close()
-    return await run_benchmark_suite(pool, adapters, get_session_factory(), max_models=body.max_models)
+    with use_request_secrets(user_secrets):
+        return await run_benchmark_suite(pool, adapters, get_session_factory(), max_models=body.max_models)
 
 
 # ---- Cloud Code Sandbox (Fail-Closed) ----
