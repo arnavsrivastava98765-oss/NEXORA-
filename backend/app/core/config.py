@@ -115,6 +115,14 @@ class Settings(BaseSettings):
     video_provider_endpoint: str = ""
     video_provider_api_key: str = ""
 
+    # Cloud code sandbox (optional; fail-closed, never falls back to host shell)
+    e2b_api_key: str = ""
+    cloud_sandbox_url: str = ""
+    cloud_sandbox_api_key: str = ""
+
+    # Optional accounts & encrypted per-user BYOK secret vault (Fernet key derivation secret)
+    nexora_key_secret: str = ""
+
     # Optional integrations
     github_token: str = ""
     github_default_repo: str = ""

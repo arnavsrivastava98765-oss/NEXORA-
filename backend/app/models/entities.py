@@ -83,6 +83,7 @@ class Message(Base):
     latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="complete")  # complete | cancelled | error
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    work_trace_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     hosted_disclosed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
@@ -99,6 +100,7 @@ class Attachment(Base):
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     text_content: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    image_data_b64: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
     conversation: Mapped[Conversation] = relationship(back_populates="attachments")
@@ -279,6 +281,65 @@ class RoleBrainPack(Base):
     custom_instructions: Mapped[str] = mapped_column(Text, nullable=False, default="")
     examples_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
     lessons_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False)
+
+
+class MemoryItem(Base):
+    """Owner-isolated persistent memory / RAG facts supporting optional dense vectors."""
+
+    __tablename__ = "memory_items"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_new_id)
+    owner_id: Mapped[str] = mapped_column(String(64), nullable=False, default="local", index=True)
+    category: Mapped[str] = mapped_column(String(40), nullable=False, default="fact")
+    source: Mapped[str] = mapped_column(String(40), nullable=False, default="user")
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    tags_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    embedding_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False)
+
+
+class ModelBenchmark(Base):
+    """Real measured micro-eval benchmark scores per discovered model."""
+
+    __tablename__ = "model_benchmarks"
+    __table_args__ = (UniqueConstraint("provider", "model", name="uq_bench_provider_model"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_new_id)
+    provider: Mapped[str] = mapped_column(String(40), nullable=False)
+    model: Mapped[str] = mapped_column(String(200), nullable=False)
+    score_pct: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    passed_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    total_tasks: Mapped[int] = mapped_column(Integer, nullable=False, default=4)
+    avg_latency_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    avg_ttft_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    details_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False)
+
+
+class UserAccount(Base):
+    """Optional cross-device user account (never blocks guest visitor flow)."""
+
+    __tablename__ = "user_accounts"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_new_id)
+    email: Mapped[str] = mapped_column(String(254), unique=True, nullable=False, index=True)
+    display_name: Mapped[str] = mapped_column(String(120), nullable=False, default="User")
+    password_hash: Mapped[str] = mapped_column(String(256), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class UserSecret(Base):
+    """Encrypted per-user BYOK API keys (Fernet AEAD only — never stored plaintext)."""
+
+    __tablename__ = "user_secrets"
+    __table_args__ = (UniqueConstraint("user_id", "slot", name="uq_user_secret_slot"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_new_id)
+    user_id: Mapped[str] = mapped_column(String(32), ForeignKey("user_accounts.id", ondelete="CASCADE"), index=True)
+    slot: Mapped[str] = mapped_column(String(40), nullable=False)
+    ciphertext: Mapped[str] = mapped_column(Text, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False)
 
 

@@ -101,6 +101,8 @@ class ChatPayload:
     temperature: float = 0.4
     max_tokens: int = 2048
     extra: dict[str, Any] = field(default_factory=dict)
+    # Optional validated image attachments attached to the final user turn: [{mime_type, data_b64}]
+    images: list[dict[str, str]] = field(default_factory=list)
 
 
 def _safe_client(timeout_s: float, *, stream_read_s: float | None = None) -> httpx.AsyncClient:
@@ -286,10 +288,25 @@ class OllamaAdapter(ProviderAdapter):
 
     async def stream_chat(self, payload: ChatPayload) -> AsyncIterator[StreamChunk]:
         base = self._validate_policy()
-        msgs: list[dict[str, str]] = []
+        msgs: list[dict[str, Any]] = []
         if payload.system_prompt:
             msgs.append({"role": "system", "content": payload.system_prompt})
-        msgs.extend(payload.messages)
+        for idx, m in enumerate(payload.messages):
+            if payload.images and idx == len(payload.messages) - 1 and m.get("role") == "user":
+                parts: list[dict[str, Any]] = [{"type": "text", "text": m.get("content", "")}]
+                for img in payload.images[:3]:
+                    mime = img.get("mime_type", "image/png")
+                    b64 = img.get("data_b64", "")
+                    if b64:
+                        parts.append(
+                            {
+                                "type": "image_url",
+                                "image_url": {"url": f"data:{mime};base64,{b64}"},
+                            }
+                        )
+                msgs.append({"role": "user", "content": parts})
+            else:
+                msgs.append(m)
 
         body = {
             "model": payload.model,
@@ -456,10 +473,25 @@ class OpenAICompatibleBaseAdapter(ProviderAdapter):
         base = self._base_url()
         headers = self._auth_headers()
         headers["Accept"] = "text/event-stream"
-        msgs: list[dict[str, str]] = []
+        msgs: list[dict[str, Any]] = []
         if payload.system_prompt:
             msgs.append({"role": "system", "content": payload.system_prompt})
-        msgs.extend(payload.messages)
+        for idx, m in enumerate(payload.messages):
+            if payload.images and idx == len(payload.messages) - 1 and m.get("role") == "user":
+                parts: list[dict[str, Any]] = [{"type": "text", "text": m.get("content", "")}]
+                for img in payload.images[:3]:
+                    mime = img.get("mime_type", "image/png")
+                    b64 = img.get("data_b64", "")
+                    if b64:
+                        parts.append(
+                            {
+                                "type": "image_url",
+                                "image_url": {"url": f"data:{mime};base64,{b64}"},
+                            }
+                        )
+                msgs.append({"role": "user", "content": parts})
+            else:
+                msgs.append(m)
 
         body: dict[str, Any] = {
             "model": payload.model,
@@ -809,12 +841,34 @@ class AnthropicAdapter(ProviderAdapter):
     async def stream_chat(self, payload: ChatPayload) -> AsyncIterator[StreamChunk]:
         base = self._base_url()
         headers = self._headers()
+        anth_msgs: list[dict[str, Any]] = []
+        raw_filtered = [m for m in payload.messages if m.get("role") in {"user", "assistant"}]
+        for idx, m in enumerate(raw_filtered):
+            if payload.images and idx == len(raw_filtered) - 1 and m.get("role") == "user":
+                blocks: list[dict[str, Any]] = []
+                for img in payload.images[:3]:
+                    b64 = img.get("data_b64", "")
+                    if b64:
+                        blocks.append(
+                            {
+                                "type": "image",
+                                "source": {
+                                    "type": "base64",
+                                    "media_type": img.get("mime_type", "image/png"),
+                                    "data": b64,
+                                },
+                            }
+                        )
+                blocks.append({"type": "text", "text": m.get("content", "")})
+                anth_msgs.append({"role": "user", "content": blocks})
+            else:
+                anth_msgs.append(m)
         body: dict[str, Any] = {
             "model": payload.model,
             "max_tokens": payload.max_tokens,
             "temperature": payload.temperature,
             "stream": True,
-            "messages": [m for m in payload.messages if m.get("role") in {"user", "assistant"}],
+            "messages": anth_msgs,
         }
         if payload.system_prompt:
             body["system"] = payload.system_prompt
@@ -942,14 +996,28 @@ class GeminiAdapter(ProviderAdapter):
     async def stream_chat(self, payload: ChatPayload) -> AsyncIterator[StreamChunk]:
         base = self._base_url()
         headers = self._headers()
-        contents = [
-            {
-                "role": "model" if m.get("role") == "assistant" else "user",
-                "parts": [{"text": m.get("content", "")}],
-            }
-            for m in payload.messages
-            if m.get("role") in {"user", "assistant"}
-        ]
+        raw_filtered = [m for m in payload.messages if m.get("role") in {"user", "assistant"}]
+        contents: list[dict[str, Any]] = []
+        for idx, m in enumerate(raw_filtered):
+            parts: list[dict[str, Any]] = [{"text": m.get("content", "")}]
+            if payload.images and idx == len(raw_filtered) - 1 and m.get("role") == "user":
+                for img in payload.images[:3]:
+                    b64 = img.get("data_b64", "")
+                    if b64:
+                        parts.append(
+                            {
+                                "inlineData": {
+                                    "mimeType": img.get("mime_type", "image/png"),
+                                    "data": b64,
+                                }
+                            }
+                        )
+            contents.append(
+                {
+                    "role": "model" if m.get("role") == "assistant" else "user",
+                    "parts": parts,
+                }
+            )
         body: dict[str, Any] = {
             "contents": contents,
             "generationConfig": {

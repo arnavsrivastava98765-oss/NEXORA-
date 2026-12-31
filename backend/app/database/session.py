@@ -62,10 +62,20 @@ def ensure_owner_columns(engine: Engine) -> None:
             conn.execute(
                 text(f"CREATE INDEX IF NOT EXISTS ix_{table}_owner_id ON {table} (owner_id)")
             )
+        extra_cols = (
+            ("messages", "work_trace_json", "TEXT"),
+            ("attachments", "image_data_b64", "TEXT"),
+        )
+        for tbl, col, col_type in extra_cols:
+            if tbl not in existing_tables:
+                continue
+            cols = {c["name"] for c in inspector.get_columns(tbl)}
+            if col not in cols:
+                conn.execute(text(f"ALTER TABLE {tbl} ADD COLUMN {col} {col_type}"))
     if (
         ":memory:" not in cache_key
         and cache_key != "sqlite://"
-        and all(t in existing_tables for t in targets)
+        and all(t in existing_tables for t in (*targets, "messages", "attachments"))
     ):
         _schema_verified_urls.add(cache_key)
 

@@ -69,6 +69,13 @@ export interface StreamCallbacks {
   onMeta?: (data: { provider: string; model: string; hosted: boolean; personality: string; role_agent?: string }) => void;
   onThinking?: (data: { provider: string; model: string; stage?: string }) => void;
   onFallback?: (data: { provider: string; model: string; reason: string }) => void;
+  onSquadEvent?: (data: {
+    kind: 'tools' | 'plan' | 'drafts';
+    difficulty?: string;
+    memory_saved?: boolean;
+    tools?: Array<{ tool: string; status: string; summary: string }>;
+    workers?: Array<{ role: string; subtask: string; status: string; latency_ms?: number | null }>;
+  }) => void;
   onDelta?: (text: string) => void;
   onError?: (message: string) => void;
   onDone?: (data: {
@@ -80,6 +87,7 @@ export interface StreamCallbacks {
     latency_ms: number;
     hosted_disclosed: boolean;
     role_agent?: string | null;
+    work_trace?: Record<string, unknown> | null;
   }) => void;
   onHostedDisclosure?: (detail: { provider: string; model: string; has_attachments: boolean; message: string }) => void;
 }
@@ -147,6 +155,7 @@ export async function streamChat(
       else if (event === 'meta') cb.onMeta?.(parsed as never);
       else if (event === 'thinking') cb.onThinking?.(parsed as never);
       else if (event === 'fallback') cb.onFallback?.(parsed as never);
+      else if (event === 'squad_event') cb.onSquadEvent?.(parsed as never);
       else if (event === 'delta' && typeof parsed.text === 'string') cb.onDelta?.(parsed.text);
       else if (event === 'error' && typeof parsed.message === 'string') cb.onError?.(parsed.message);
       else if (event === 'done') cb.onDone?.(parsed as never);

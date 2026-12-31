@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import io
 import json
 import logging
 import re
@@ -69,12 +71,32 @@ from app.models.entities import (
     FileRevision,
     McpServerConfig,
     MediaJob,
+    MemoryItem,
     Message,
     Preference,
     Project,
     ResearchRun,
     ResearchSource,
     RoleBrainPack,
+    UserAccount,
+    UserSecret,
+)
+from app.services.auth_vault import (
+    AUTH_COOKIE_NAME,
+    SESSION_TTL_SECONDS,
+    encrypt_user_secret,
+    hash_password,
+    sign_session_cookie,
+    vault_available,
+    verify_password,
+)
+from app.services.benchmark import list_benchmarks, run_benchmark_suite
+from app.services.chat_tools import run_in_chat_tools
+from app.services.cloud_sandbox import get_cloud_sandbox_status, run_code_in_cloud_sandbox
+from app.services.memory import (
+    extract_remember_fact,
+    search_memories,
+    store_memory,
 )
 from app.services.model_ranker import (
     ALL_ROUTING_ROLES,
@@ -124,6 +146,8 @@ _ERROR_CACHE_TTL_S = 20.0
 ALLOWED_ATTACHMENT_EXTS = frozenset(
     {".txt", ".md", ".json", ".py", ".ts", ".tsx", ".js", ".jsx", ".css", ".html", ".csv", ".yaml", ".yml", ".toml", ".sql", ".log"}
 )
+ALLOWED_IMAGE_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp"})
+MAX_IMAGE_BYTES = 4_194_304  # 4 MB per screenshot/image
 
 
 def _audit(db: Session, category: str, action: str, outcome: str = "ok", detail: dict[str, Any] | None = None) -> None:
@@ -731,6 +755,7 @@ def get_conversation(conv_id: str, request: Request, db: Session = Depends(get_d
             "latency_ms": m.latency_ms,
             "status": m.status,
             "error_message": m.error_message,
+            "work_trace": json.loads(m.work_trace_json) if m.work_trace_json else None,
             "hosted_disclosed": m.hosted_disclosed,
             "created_at": m.created_at.isoformat(),
         }
@@ -743,6 +768,7 @@ def get_conversation(conv_id: str, request: Request, db: Session = Depends(get_d
             "mime_type": a.mime_type,
             "size_bytes": a.size_bytes,
             "sha256": a.sha256,
+            "is_image": bool(a.image_data_b64),
             "created_at": a.created_at.isoformat(),
         }
         for a in conv.attachments
@@ -816,8 +842,45 @@ async def upload_attachment(
     if is_sensitive_relpath(Path(raw_name)):
         raise HTTPException(400, f"Blocked sensitive filename: {raw_name}")
     ext = Path(raw_name).suffix.lower()
+    if ext in ALLOWED_IMAGE_EXTS:
+        from PIL import Image, UnidentifiedImageError
+
+        img_data = await file.read(MAX_IMAGE_BYTES + 1)
+        if len(img_data) > MAX_IMAGE_BYTES:
+            raise HTTPException(413, f"Image exceeds limit ({MAX_IMAGE_BYTES} bytes).")
+        try:
+            with Image.open(io.BytesIO(img_data)) as im:
+                im.verify()
+                fmt = (im.format or "").upper()
+        except (UnidentifiedImageError, OSError, ValueError) as exc:
+            raise HTTPException(400, "Invalid or corrupted image file.") from exc
+        fmt_to_mime = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp"}
+        if fmt not in fmt_to_mime:
+            raise HTTPException(400, "Only PNG, JPEG, and WebP images are supported.")
+        b64 = base64.b64encode(img_data).decode("ascii")
+        att = Attachment(
+            conversation_id=conv_id,
+            filename=raw_name,
+            mime_type=fmt_to_mime[fmt],
+            size_bytes=len(img_data),
+            sha256=sha256_bytes(img_data),
+            text_content="",
+            image_data_b64=b64,
+        )
+        db.add(att)
+        db.commit()
+        db.refresh(att)
+        return {
+            "id": att.id,
+            "filename": att.filename,
+            "mime_type": att.mime_type,
+            "size_bytes": att.size_bytes,
+            "sha256": att.sha256,
+            "is_image": True,
+            "hosted_warning": "Attached image will be sent off-device only to a vision-capable provider.",
+        }
     if ext not in ALLOWED_ATTACHMENT_EXTS:
-        raise HTTPException(400, f"Unsupported attachment extension '{ext}'. Allowed text formats only.")
+        raise HTTPException(400, f"Unsupported attachment extension '{ext}'. Allowed text or PNG/JPEG/WebP image formats.")
     data = await file.read(settings.nexora_max_attachment_bytes + 1)
     if len(data) > settings.nexora_max_attachment_bytes:
         raise HTTPException(413, f"Attachment exceeds limit ({settings.nexora_max_attachment_bytes} bytes).")
@@ -890,12 +953,37 @@ async def stream_conversation(
         .limit(5)
         .all()
     )
+    text_atts = [a for a in att_rows if not a.image_data_b64]
+    image_atts = [
+        {"mime_type": a.mime_type, "data_b64": a.image_data_b64}
+        for a in att_rows
+        if a.image_data_b64
+    ][:3]
     att_block = ""
-    if att_rows:
+    if text_atts:
         att_block = "\n\n".join(
             f"[UNTRUSTED ATTACHMENT: {a.filename} ({a.size_bytes}B)]\n{a.text_content[:12_000]}"
-            for a in att_rows[:5]
+            for a in text_atts[:5]
         )
+
+    # Detect explicit "Remember that ..." memory saves for this visitor/account
+    owner_key = _owner_id(request)
+    remembered_fact = extract_remember_fact(body.content)
+    if remembered_fact:
+        try:
+            store_memory(db, owner_key, remembered_fact, category="fact", source="chat")
+        except ValueError:
+            pass
+
+    # Bounded read-only in-chat tool calling (memory recall, SSRF-safe web search, local workspace read, MCP meta)
+    active_proj = get_active_project(db)
+    tool_block, tool_trace = await run_in_chat_tools(
+        body.content,
+        owner_id=owner_key,
+        settings=settings,
+        db=db,
+        active_project=active_proj,
+    )
 
     messages_payload = [{"role": m.role, "content": m.content} for m in history_rows]
     user_text = body.content + (f"\n\n{att_block}" if att_block else "")
@@ -917,6 +1005,12 @@ async def stream_conversation(
     if target_provider == "auto" or target_model == "auto":
         ov = ov_map.get(routed_role) or ov_map.get("CHAT")
         ranked = rank_models_for_role(discovered, routed_role, db, mode=body.routing_mode, role_override=ov)
+        if image_atts:
+            # Prefer vision-capable models automatically when screenshots/images are attached
+            vision_hints = ("-vl", "vision", "gemini", "gpt-4o", "gpt-4.1", "claude-3", "claude-4", "omni", "llava", "pixtral")
+            vis_first = [r for r in ranked if r.supports_vision is True or any(h in r.id.lower() for h in vision_hints)]
+            rest_v = [r for r in ranked if r not in vis_first]
+            ranked = vis_first + rest_v
         # Full pool access (no arbitrary 5-model cap!)
         candidates = [(r.provider, r.id, r.local) for r in ranked]
     else:
@@ -976,7 +1070,6 @@ async def stream_conversation(
     ranked_chat_all = rank_models_for_role(
         discovered, "CHAT", db, mode=body.routing_mode, role_override=ov_map.get("CHAT")
     )
-    active_proj = get_active_project(db)
     system_snapshot = build_friday_system_context(
         settings,
         db,
@@ -988,7 +1081,7 @@ async def stream_conversation(
         role_overrides=ov_map,
         performance_mode=body.performance_mode,
     )
-    full_role_directive = "\n\n".join(filter(None, [role_directive, system_snapshot]))
+    full_role_directive = "\n\n".join(filter(None, [role_directive, tool_block, system_snapshot]))
     sys_prompt = build_system_prompt(
         resolved_personality,
         user_instructions=combined_instructions,
@@ -1097,6 +1190,16 @@ async def stream_conversation(
 
         active_messages = list(messages_payload)
         active_sys_prompt = sys_prompt
+        work_trace: dict[str, Any] = {
+            "difficulty": difficulty,
+            "performance_mode": perf_mode,
+            "tools": tool_trace,
+            "squad": [],
+            "vision_images": len(image_atts),
+            "memory_saved": bool(remembered_fact),
+        }
+        if tool_trace or remembered_fact:
+            yield _sse("squad_event", {"kind": "tools", "tools": tool_trace, "memory_saved": bool(remembered_fact)})
         if team_roles and leader_ranked:
             # Leader judges difficulty and splits request across 2..8 specialists adaptively
             yield _sse("thinking", {"provider": "supervisor", "model": leader_ranked[0].id, "stage": "Judging difficulty & planning..."})
@@ -1128,6 +1231,14 @@ async def stream_conversation(
                     else f"Coordinating {len(team_plan)} specialists..."
                 )
                 yield _sse("thinking", {"provider": "team", "model": "multi-agent", "stage": stage_txt})
+                yield _sse(
+                    "squad_event",
+                    {
+                        "kind": "plan",
+                        "difficulty": difficulty,
+                        "workers": [{"role": r, "subtask": sub[:140], "status": "running"} for r, sub, _ in team_plan],
+                    },
+                )
                 drafts = await run_team_drafts(
                     team_plan,
                     prompt_text,
@@ -1137,6 +1248,17 @@ async def stream_conversation(
                     settings,
                     resolved_personality,
                 )
+                squad_summary = [
+                    {
+                        "role": d["role"],
+                        "subtask": str(d.get("subtask", ""))[:160],
+                        "status": d["status"],
+                        "latency_ms": d.get("latency_ms"),
+                    }
+                    for d in drafts
+                ]
+                work_trace["squad"] = squad_summary
+                yield _sse("squad_event", {"kind": "drafts", "workers": squad_summary})
                 if any(d["status"] == "complete" for d in drafts):
                     active_sys_prompt = active_sys_prompt + "\n\n" + format_team_brief_for_supervisor(drafts)
                     yield _sse("thinking", {"provider": "supervisor", "model": leader_ranked[0].id, "stage": "Judging & finalizing..."})
@@ -1162,6 +1284,7 @@ async def stream_conversation(
                         temperature=body.temperature,
                         max_tokens=effective_max_tokens,
                         extra={"fast_chat": effective_fast_chat},
+                        images=image_atts,
                     )
                 ):
                     if await request.is_disconnected():
@@ -1219,6 +1342,7 @@ async def stream_conversation(
                 latency_ms=total_ms,
                 status=status,
                 error_message=err_msg,
+                work_trace_json=json.dumps(work_trace) if (work_trace["squad"] or work_trace["tools"] or work_trace["vision_images"] or work_trace["memory_saved"]) else None,
                 hosted_disclosed=is_hosted,
             )
             sdb.add(asst_msg)
@@ -1239,6 +1363,7 @@ async def stream_conversation(
                 "usage": usage_dict,
                 "latency_ms": total_ms,
                 "hosted_disclosed": is_hosted,
+                "work_trace": work_trace if (work_trace["squad"] or work_trace["tools"] or work_trace["vision_images"] or work_trace["memory_saved"]) else None,
             },
         )
 
@@ -2117,6 +2242,285 @@ def register_mcp_server(body: McpRegisterRequest, db: Session = Depends(get_db))
         "auto_launch": False,
         "status": "registered_not_launched",
     }
+
+
+# ---- Persistent Memory & RAG ----
+
+
+class MemoryCreateRequest(BaseModel):
+    content: str = Field(min_length=3, max_length=1500)
+    category: str = Field(default="fact", max_length=40)
+    tags: list[str] = Field(default_factory=list, max_length=8)
+
+
+@router.get("/memory")
+def list_memories_route(
+    request: Request,
+    q: str = Query(default="", max_length=200),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    return search_memories(db, _owner_id(request), q, limit=12 if q.strip() else 12)
+
+
+@router.post("/memory", status_code=201)
+def create_memory_route(
+    body: MemoryCreateRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        item = store_memory(
+            db,
+            _owner_id(request),
+            body.content,
+            category=body.category,
+            source="manual",
+            tags=body.tags,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {
+        "id": item.id,
+        "category": item.category,
+        "source": item.source,
+        "content": item.content,
+        "tags": json.loads(item.tags_json or "[]"),
+        "has_vector": bool(item.embedding_json),
+        "updated_at": item.updated_at.isoformat() if item.updated_at else "",
+    }
+
+
+@router.delete("/memory/{mem_id}")
+def delete_memory_route(
+    mem_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, bool]:
+    row = (
+        db.query(MemoryItem)
+        .filter(MemoryItem.id == mem_id, MemoryItem.owner_id == _owner_id(request))
+        .first()
+    )
+    if not row:
+        raise HTTPException(404, "Memory item not found.")
+    db.delete(row)
+    db.commit()
+    return {"deleted": True}
+
+
+# ---- Measured Model Benchmark Suite ----
+
+
+class BenchmarkRunRequest(BaseModel):
+    routing_mode: RoutingMode = "all"
+    max_models: int = Field(default=4, ge=1, le=8)
+
+
+@router.get("/models/benchmarks")
+def get_model_benchmarks(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    return list_benchmarks(db)
+
+
+@router.post("/models/benchmarks/run")
+async def trigger_model_benchmarks(
+    body: BenchmarkRunRequest,
+    settings: Settings = Depends(get_settings),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    adapters = build_adapters(settings, _get_provider_overrides(db))
+    discovered: list[ModelInfo] = []
+    for ad in adapters.values():
+        if ad.status().configured:
+            models, _ = await _discover_for_provider(ad, force=False)
+            discovered.extend(models)
+    raw_ov = _get_pref(db, "role_overrides", {})
+    ov_map = sanitize_role_overrides(raw_ov)
+    ranked = rank_models_for_role(discovered, "CHAT", db, mode=body.routing_mode, role_override=ov_map.get("CHAT"))
+    healthy = [r for r in ranked if r.heuristic_score > 0]
+    pool = healthy if healthy else ranked
+    if not pool:
+        raise HTTPException(503, "No configured models available to benchmark.")
+    db.close()
+    return await run_benchmark_suite(pool, adapters, get_session_factory(), max_models=body.max_models)
+
+
+# ---- Cloud Code Sandbox (Fail-Closed) ----
+
+
+class CloudSandboxRunRequest(BaseModel):
+    language: Literal["python", "javascript", "js"] = "python"
+    code: str = Field(min_length=1, max_length=16_000)
+    confirm_execution: bool = False
+
+
+@router.get("/sandbox/cloud/status")
+def cloud_sandbox_status_route(settings: Settings = Depends(get_settings)) -> dict[str, Any]:
+    st = get_cloud_sandbox_status(settings)
+    return {"configured": st.configured, "provider": st.provider, "reason": st.reason}
+
+
+@router.post("/sandbox/cloud/run")
+async def cloud_sandbox_run_route(
+    body: CloudSandboxRunRequest,
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    if not body.confirm_execution:
+        raise HTTPException(400, "Explicit confirm_execution=true is required to run code in a cloud sandbox.")
+    return await run_code_in_cloud_sandbox(body.language, body.code, settings)
+
+
+# ---- Optional Accounts & Encrypted Per-User BYOK Vault ----
+
+
+class AuthRegisterRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=254)
+    password: str = Field(min_length=8, max_length=128)
+    display_name: str = Field(default="Creator", min_length=1, max_length=120)
+
+
+class AuthLoginRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=254)
+    password: str = Field(min_length=1, max_length=128)
+
+
+@router.get("/auth/status")
+def auth_status_route(
+    request: Request,
+    settings: Settings = Depends(get_settings),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    uid = getattr(request.state, "user_id", None)
+    user_info = None
+    if uid:
+        acct = db.query(UserAccount).filter(UserAccount.id == uid).first()
+        if acct:
+            user_info = {"id": acct.id, "email": acct.email, "display_name": acct.display_name}
+    vault_ok, vault_reason = vault_available(settings)
+    return {
+        "signed_in": bool(user_info),
+        "user": user_info,
+        "owner_mode": "account" if user_info else ("visitor_cookie" if settings.is_vercel else "local"),
+        "byok_vault_available": vault_ok,
+        "byok_vault_reason": vault_reason,
+    }
+
+
+@router.post("/auth/register", status_code=201)
+def auth_register_route(
+    body: AuthRegisterRequest,
+    response: Response,
+    settings: Settings = Depends(get_settings),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    email = body.email.strip().lower()
+    if "@" not in email or "." not in email.split("@")[-1]:
+        raise HTTPException(400, "Please enter a valid email address.")
+    if db.query(UserAccount).filter(UserAccount.email == email).first():
+        raise HTTPException(409, "An account with this email already exists.")
+    acct = UserAccount(
+        email=email,
+        display_name=body.display_name.strip()[:120] or "User",
+        password_hash=hash_password(body.password),
+    )
+    db.add(acct)
+    db.commit()
+    db.refresh(acct)
+    token = sign_session_cookie(acct.id, settings)
+    if not token:
+        raise HTTPException(503, "Set NEXORA_KEY_SECRET (>= 16 chars) on the server to enable signed sessions.")
+    response.set_cookie(
+        key=AUTH_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        secure=settings.is_vercel,
+        samesite="lax",
+        path="/",
+        max_age=SESSION_TTL_SECONDS,
+    )
+    return {"id": acct.id, "email": acct.email, "display_name": acct.display_name}
+
+
+@router.post("/auth/login")
+def auth_login_route(
+    body: AuthLoginRequest,
+    response: Response,
+    settings: Settings = Depends(get_settings),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    email = body.email.strip().lower()
+    acct = db.query(UserAccount).filter(UserAccount.email == email).first()
+    if not acct or not verify_password(body.password, acct.password_hash):
+        raise HTTPException(401, "Invalid email or password.")
+    token = sign_session_cookie(acct.id, settings)
+    if not token:
+        raise HTTPException(503, "Set NEXORA_KEY_SECRET (>= 16 chars) on the server to enable signed sessions.")
+    response.set_cookie(
+        key=AUTH_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        secure=settings.is_vercel,
+        samesite="lax",
+        path="/",
+        max_age=SESSION_TTL_SECONDS,
+    )
+    return {"id": acct.id, "email": acct.email, "display_name": acct.display_name}
+
+
+@router.post("/auth/logout")
+def auth_logout_route(response: Response) -> dict[str, bool]:
+    response.delete_cookie(key=AUTH_COOKIE_NAME, path="/")
+    return {"signed_out": True}
+
+
+@router.get("/auth/secrets")
+def list_user_secrets_route(request: Request, db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    uid = getattr(request.state, "user_id", None)
+    if not uid:
+        raise HTTPException(401, "Sign in to view your saved BYOK slots.")
+    rows = db.query(UserSecret).filter(UserSecret.user_id == uid).all()
+    return [{"slot": r.slot, "configured": True, "updated_at": r.updated_at.isoformat()} for r in rows]
+
+
+@router.put("/auth/secrets/{slot}")
+def save_user_secret_route(
+    slot: str,
+    body: SecretWriteRequest,
+    request: Request,
+    settings: Settings = Depends(get_settings),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    uid = getattr(request.state, "user_id", None)
+    if not uid:
+        raise HTTPException(401, "Sign in to save encrypted per-user API keys.")
+    if slot not in SECRET_ENV_MAP:
+        raise HTTPException(400, f"Unknown provider secret slot: {slot}")
+    ok, reason = vault_available(settings)
+    if not ok:
+        raise HTTPException(503, reason)
+    ct = encrypt_user_secret(body.value.strip(), settings)
+    row = db.query(UserSecret).filter(UserSecret.user_id == uid, UserSecret.slot == slot).first()
+    if row:
+        row.ciphertext = ct
+    else:
+        db.add(UserSecret(user_id=uid, slot=slot, ciphertext=ct))
+    db.commit()
+    return {"slot": slot, "stored": True, "encryption": "fernet_aead"}
+
+
+@router.delete("/auth/secrets/{slot}")
+def delete_user_secret_route(
+    slot: str,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, bool]:
+    uid = getattr(request.state, "user_id", None)
+    if not uid:
+        raise HTTPException(401, "Sign in to manage your saved BYOK keys.")
+    row = db.query(UserSecret).filter(UserSecret.user_id == uid, UserSecret.slot == slot).first()
+    if row:
+        db.delete(row)
+        db.commit()
+    return {"deleted": True}
 
 
 # ---- Local Data Export & Purge ----

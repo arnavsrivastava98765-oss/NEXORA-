@@ -18,6 +18,7 @@ from app.core.logging import configure_logging
 from app.core.security import CSRFManager, SlidingWindowRateLimiter, validate_host_header
 from app.database.session import Base, ensure_owner_columns, init_db
 from app.models import entities  # noqa: F401
+from app.services.auth_vault import AUTH_COOKIE_NAME, verify_session_cookie
 
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _CSRF_EXEMPT_PATHS = frozenset({"/api/v1/health", "/api/v1/session"})
@@ -120,16 +121,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     JSONResponse(status_code=429, content={"detail": "Rate limit exceeded."})
                 )
 
-        # Per-browser private workspace identity (HttpOnly cookie in cloud or whenever supplied).
+        # Per-browser private workspace identity (signed account cookie overrides guest cookie).
         new_visitor_cookie: str | None = None
         if request.url.path.startswith("/api/") and request.url.path != "/api/v1/health":
+            acct_uid = verify_session_cookie(request.cookies.get(AUTH_COOKIE_NAME), cfg)
             raw_vid = (request.cookies.get(_VISITOR_COOKIE_NAME) or "").strip().lower()
-            if _VISITOR_RE.match(raw_vid):
+            if acct_uid:
+                request.state.user_id = acct_uid
+                request.state.owner_id = f"u:{acct_uid}"
+            elif _VISITOR_RE.match(raw_vid):
+                request.state.user_id = None
                 request.state.owner_id = f"v:{raw_vid}"
             elif cfg.is_vercel:
                 new_visitor_cookie = secrets.token_hex(16)
+                request.state.user_id = None
                 request.state.owner_id = f"v:{new_visitor_cookie}"
             else:
+                request.state.user_id = None
                 request.state.owner_id = "local"
 
         response = _apply_security_headers(await call_next(request))

@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.logging import redact_string
 from app.integrations.providers import ModelInfo
-from app.models.entities import ModelMetric
+from app.models.entities import ModelBenchmark, ModelMetric
 
 RoutingRole = Literal[
     "CHAT",
@@ -103,6 +103,10 @@ def _load_metrics(db: Session) -> dict[tuple[str, str], ModelMetric]:
     return {(m.provider, m.model): m for m in db.query(ModelMetric).all()}
 
 
+def _load_benchmarks(db: Session) -> dict[tuple[str, str], ModelBenchmark]:
+    return {(b.provider, b.model): b for b in db.query(ModelBenchmark).all()}
+
+
 def record_model_outcome(
     db: Session,
     provider: str,
@@ -157,6 +161,7 @@ def rank_models_for_role(
     - Real observed reliability & latency from local NEXORA runs
     """
     metrics = _load_metrics(db)
+    benchmarks = _load_benchmarks(db)
     w = _ROLE_WEIGHTS.get(role, _ROLE_WEIGHTS["CHAT"])
     scored: list[RankedModel] = []
 
@@ -235,6 +240,12 @@ def rank_models_for_role(
             elif m.id in _COLD_START_UNRESPONSIVE_NVIDIA:
                 score -= 10.0
                 reasons.append("prior probe: timed out/404")
+
+        bench = benchmarks.get((m.provider, m.id))
+        if bench is not None:
+            # Blend real measured benchmark accuracy (0..100 -> -1.5..+3.0 bonus)
+            score += ((bench.score_pct / 100.0) - 0.35) * 4.5
+            reasons.append(f"eval {int(bench.score_pct)}% ({bench.passed_count}/{bench.total_tasks})")
 
         if not reasons:
             reasons.append("discovered (capabilities unknown)")

@@ -3,7 +3,11 @@ import { motion } from 'framer-motion';
 import {
   AlertTriangle,
   ArrowUp,
+  ChevronDown,
+  ChevronUp,
   History,
+  Image as ImageIcon,
+  Layers,
   Mic,
   MicOff,
   Paperclip,
@@ -12,9 +16,13 @@ import {
   Search,
   Square,
   Trash2,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { apiFetch, hueFromSeed, streamChat } from '../api';
+import { useFridayVoice } from '../hooks/useFridayVoice';
+import { ArtifactCanvas, extractArtifacts, type ArtifactItem } from './ArtifactCanvas';
 import { FridayAvatar } from './FridayAvatar';
 import { JellyOrb, type JellyShape } from './JellyOrb';
 import { MarkdownView } from './MarkdownView';
@@ -26,6 +34,7 @@ import type {
   Personality,
   RankedModel,
   RoutingMode,
+  WorkTrace,
 } from '../types';
 
 const PERF_MODES: Array<{
@@ -118,7 +127,12 @@ export function ChatView({
   const [showModelPicker, setShowModelPicker] = useState(false);
   const [perfMode, setPerfMode] = useState<PerformanceMode>(readSavedPerfMode);
   const [audioLevel, setAudioLevel] = useState(0);
+  const [activeArtifact, setActiveArtifact] = useState<ArtifactItem | null>(null);
+  const [openWorkIds, setOpenWorkIds] = useState<Record<string, boolean>>({});
+  const [liveWork, setLiveWork] = useState<WorkTrace | null>(null);
   const audioCleanupRef = useRef<(() => void) | null>(null);
+  const voice = useFridayVoice(active?.personality || defaultPersonality);
+  const combinedAudioLevel = Math.max(audioLevel, voice.speakLevel);
 
   useEffect(() => () => { audioCleanupRef.current?.(); }, []);
 
@@ -239,9 +253,11 @@ export function ChatView({
     setStreaming(true);
     setStreamDraft('');
     setStreamPhase('Thinking...');
+    setLiveWork(null);
 
     const ac = new AbortController();
     abortRef.current = ac;
+    let draftAccum = '';
 
     try {
       await streamChat(
@@ -259,7 +275,19 @@ export function ChatView({
         {
           onMeta: () => setStreamPhase((p) => (p === 'Reviewing & finalizing...' ? p : 'Thinking...')),
           onThinking: (t) => setStreamPhase(t.stage || 'Reasoning...'),
-          onDelta: (d) => { setStreamPhase(''); setStreamDraft((prev) => prev + d); },
+          onSquadEvent: (ev) => {
+            setLiveWork((prev) => ({
+              difficulty: ev.difficulty ?? prev?.difficulty,
+              memory_saved: ev.memory_saved ?? prev?.memory_saved,
+              tools: ev.tools ?? prev?.tools,
+              squad: ev.workers ?? prev?.squad,
+            }));
+          },
+          onDelta: (d) => {
+            draftAccum += d;
+            setStreamPhase('');
+            setStreamDraft((prev) => prev + d);
+          },
           onHostedDisclosure: (detail) => {
             setActive((prev) =>
               prev ? { ...prev, messages: prev.messages.filter((m) => m.id !== optimisticUser.id) } : prev
@@ -268,9 +296,13 @@ export function ChatView({
             setStreaming(false);
           },
           onError: (msg) => setErrorMsg(msg),
-          onDone: async () => {
+          onDone: async (donePayload) => {
             setStreaming(false);
             setStreamDraft('');
+            setLiveWork(null);
+            if (voice.autoSpeak && draftAccum.trim()) {
+              voice.speak(draftAccum, donePayload.message_id || 'latest');
+            }
             await openConv(target!.id);
             await loadConvs();
           },
@@ -421,7 +453,7 @@ export function ChatView({
         <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[11px]">
           {active.attachments.map((a) => (
             <span key={a.id} className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-0.5 font-mono text-[var(--ink-secondary)]">
-              <Paperclip className="w-3 h-3" />
+              {a.is_image ? <ImageIcon className="w-3 h-3 text-[var(--accent)]" /> : <Paperclip className="w-3 h-3" />}
               {a.filename}
             </span>
           ))}
@@ -429,10 +461,23 @@ export function ChatView({
       )}
       {voiceNote && <div className="mb-1.5 text-[11px] text-[var(--ink-muted)] px-1">{voiceNote}</div>}
 
-      <div className="composer-shell flex items-end gap-1.5 px-2.5 py-2">
+      <div
+        className="composer-shell flex items-end gap-1.5 px-2.5 py-2"
+        onDragOver={(e) => {
+          if (e.dataTransfer?.types?.includes('Files')) e.preventDefault();
+        }}
+        onDrop={(e) => {
+          const f = e.dataTransfer?.files?.[0];
+          if (f) {
+            e.preventDefault();
+            handleUpload(f);
+          }
+        }}
+      >
         <input
           ref={fileRef}
           type="file"
+          accept=".txt,.md,.json,.py,.ts,.tsx,.js,.jsx,.css,.html,.csv,.yaml,.yml,.toml,.sql,.log,.png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
           hidden
           onChange={(e) => {
             const f = e.target.files?.[0];
@@ -443,7 +488,8 @@ export function ChatView({
         <button
           type="button"
           onClick={() => fileRef.current?.click()}
-          aria-label="Attach text file"
+          aria-label="Attach text file or screenshot image"
+          title="Attach text file or screenshot (or paste/drop image)"
           className="focus-ring p-2 rounded-full text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:bg-[rgba(20,22,27,0.06)] transition"
         >
           <Paperclip className="w-4 h-4" />
@@ -464,6 +510,16 @@ export function ChatView({
           rows={1}
           value={input}
           onChange={(e) => setInput(e.target.value)}
+          onPaste={(e) => {
+            const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith('image/'));
+            if (item) {
+              const file = item.getAsFile();
+              if (file) {
+                e.preventDefault();
+                handleUpload(new File([file], `pasted-${Date.now()}.png`, { type: file.type || 'image/png' }));
+              }
+            }
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault();
@@ -596,6 +652,19 @@ export function ChatView({
               <Plus className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden sm:inline">New</span>
             </button>
+            {voice.supported && (
+              <button
+                type="button"
+                onClick={voice.toggleAutoSpeak}
+                aria-label={voice.autoSpeak ? 'Mute FRIDAY voice' : 'Enable FRIDAY auto-speak voice'}
+                title={voice.autoSpeak ? 'FRIDAY voice replies ON' : 'FRIDAY voice replies OFF'}
+                className={`focus-ring btn-quiet inline-flex items-center gap-1 px-2.5 py-1.5 text-xs whitespace-nowrap shrink-0 ${
+                  voice.autoSpeak ? 'border-[rgba(20,22,27,0.28)]' : ''
+                }`}
+              >
+                {voice.autoSpeak ? <Volume2 className="w-3.5 h-3.5 shrink-0" /> : <VolumeX className="w-3.5 h-3.5 shrink-0" />}
+              </button>
+            )}
           </div>
 
           <div ref={pickerWrapRef} className="relative flex items-center gap-1.5 sm:gap-2 shrink-0">
@@ -745,9 +814,9 @@ export function ChatView({
                 <FridayAvatar
                   size={388}
                   mode={perfMode}
-                  audioLevel={audioLevel}
-                  state={streaming ? 'streaming' : errorMsg ? 'alert' : 'idle'}
-                  statusLabel={errorMsg ? 'Active alert' : streaming ? 'Responding' : 'Standby'}
+                  audioLevel={combinedAudioLevel}
+                  state={streaming || voice.speaking ? 'streaming' : errorMsg ? 'alert' : 'idle'}
+                  statusLabel={errorMsg ? 'Active alert' : voice.speaking ? 'Speaking' : streaming ? 'Responding' : 'Standby'}
                   label={`FRIDAY ${activePerf.label} mode cinema core`}
                 />
               </div>
@@ -864,46 +933,146 @@ export function ChatView({
           <>
             <div className="flex-1 overflow-y-auto px-5 py-8">
               <div className="max-w-3xl mx-auto space-y-6">
-                {active!.messages.map((m) => (
-                  <div
-                    key={m.id}
-                    className={`flex gap-3.5 ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
-                  >
-                    {m.role !== 'user' && (
-                      <FridayAvatar size={28} mode={perfMode} state={m.status === 'error' ? 'alert' : 'idle'} className="mt-1" />
-                    )}
+                {active!.messages.map((m) => {
+                  const artifacts = m.role === 'assistant' ? extractArtifacts(m.content, m.id) : [];
+                  const wt = m.work_trace;
+                  const hasWork = Boolean(
+                    wt && ((wt.squad && wt.squad.length > 0) || (wt.tools && wt.tools.length > 0) || wt.vision_images || wt.memory_saved)
+                  );
+                  const workOpen = Boolean(openWorkIds[m.id]);
+                  const isSpeakingThis = voice.speakingId === m.id && voice.speaking;
+
+                  return (
                     <div
-                      className={
-                        m.role === 'user'
-                          ? 'rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] px-4 py-2.5 max-w-[80%] text-[14.5px] whitespace-pre-wrap'
-                          : 'flex-1 min-w-0 max-w-[72ch]'
-                      }
+                      key={m.id}
+                      className={`flex gap-3.5 ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
                     >
-                      {m.role === 'user' ? (
-                        m.content
-                      ) : (
-                        <MarkdownView content={m.content || (m.error_message ? `Error: ${m.error_message}` : '')} />
+                      {m.role !== 'user' && (
+                        <FridayAvatar size={28} mode={perfMode} state={isSpeakingThis ? 'streaming' : m.status === 'error' ? 'alert' : 'idle'} className="mt-1" />
                       )}
+                      <div
+                        className={
+                          m.role === 'user'
+                            ? 'rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] px-4 py-2.5 max-w-[80%] text-[14.5px] whitespace-pre-wrap'
+                            : 'flex-1 min-w-0 max-w-[72ch] space-y-2'
+                        }
+                      >
+                        {m.role === 'user' ? (
+                          m.content
+                        ) : (
+                          <>
+                            <MarkdownView content={m.content || (m.error_message ? `Error: ${m.error_message}` : '')} />
+
+                            {(artifacts.length > 0 || hasWork || (voice.supported && m.content)) && (
+                              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                {artifacts.slice(0, 3).map((art) => (
+                                  <button
+                                    key={art.id}
+                                    type="button"
+                                    onClick={() => setActiveArtifact(art)}
+                                    className="focus-ring inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:border-[var(--border-strong)] transition"
+                                  >
+                                    <Layers className="w-3 h-3 text-[var(--accent)]" />
+                                    Open {art.title}
+                                  </button>
+                                ))}
+                                {hasWork && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setOpenWorkIds((p) => ({ ...p, [m.id]: !p[m.id] }))}
+                                    className="focus-ring inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[rgba(20,22,27,0.03)] px-2.5 py-1 text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] transition"
+                                  >
+                                    {workOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                                    View work
+                                    {wt?.squad && wt.squad.length > 0 ? ` (${wt.squad.length} bots)` : ''}
+                                  </button>
+                                )}
+                                {voice.supported && m.content && (
+                                  <button
+                                    type="button"
+                                    onClick={() => (isSpeakingThis ? voice.stop() : voice.speak(m.content, m.id))}
+                                    aria-label={isSpeakingThis ? 'Stop speaking' : 'Read reply aloud'}
+                                    className="focus-ring inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] transition"
+                                  >
+                                    {isSpeakingThis ? <VolumeX className="w-3 h-3 text-[var(--status-err)]" /> : <Volume2 className="w-3 h-3" />}
+                                    {isSpeakingThis ? 'Stop' : 'Speak'}
+                                  </button>
+                                )}
+                              </div>
+                            )}
+
+                            {hasWork && workOpen && wt && (
+                              <div className="rounded-xl border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.75)] px-3.5 py-2.5 space-y-2 text-[11.5px]">
+                                <div className="flex flex-wrap items-center gap-2 text-[10.5px] uppercase tracking-wider text-[var(--ink-muted)]">
+                                  <span>{wt.performance_mode || 'normal'} mode</span>
+                                  {wt.difficulty && <span>· {wt.difficulty}</span>}
+                                  {wt.vision_images ? <span>· {wt.vision_images} image(s)</span> : null}
+                                  {wt.memory_saved ? <span className="text-[var(--status-ok)]">· saved to memory</span> : null}
+                                </div>
+                                {wt.tools && wt.tools.length > 0 && (
+                                  <div className="space-y-1">
+                                    {wt.tools.map((t, ti) => (
+                                      <div key={`${t.tool}-${ti}`} className="flex items-center gap-2 text-[var(--ink-secondary)]">
+                                        <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: t.status === 'ok' ? 'var(--status-ok)' : 'var(--ink-muted)' }} />
+                                        <span className="font-mono text-[10.5px]">{t.tool}</span>
+                                        <span className="text-[var(--ink-muted)] truncate">{t.summary}</span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                                {wt.squad && wt.squad.length > 0 && (
+                                  <div className="space-y-1 border-t border-[var(--border-subtle)] pt-1.5">
+                                    {wt.squad.map((w, wi) => (
+                                      <div key={`${w.role}-${wi}`} className="flex items-start justify-between gap-2">
+                                        <div className="min-w-0 flex items-center gap-2">
+                                          <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: w.status === 'complete' ? 'var(--status-ok)' : 'var(--status-err)' }} />
+                                          <span className="font-semibold text-[10.5px]">{w.role}</span>
+                                          <span className="text-[var(--ink-muted)] truncate">{w.subtask}</span>
+                                        </div>
+                                        {w.latency_ms != null && (
+                                          <span className="font-mono text-[10px] text-[var(--ink-muted)] shrink-0 tabular-nums">{w.latency_ms}ms</span>
+                                        )}
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
 
                 {streaming && (
                   <div className="flex gap-3.5">
                     <FridayAvatar size={28} mode={perfMode} state="streaming" className="mt-1" />
-                    <div className="flex-1 min-w-0 max-w-[72ch]">
+                    <div className="flex-1 min-w-0 max-w-[72ch] space-y-2">
                       {streamDraft ? (
                         <MarkdownView content={streamDraft} />
                       ) : (
-                        <div className="flex items-center gap-2.5 py-0.5">
-                          <div className="inline-flex items-center gap-1.5" aria-hidden="true">
-                            <JellyOrb hue={28} size={30} shape="ears" prop="lens" mood="thinking" delay={0} />
-                            <JellyOrb hue={172} size={30} shape="sprout" prop="specs" mood="thinking" delay={-0.25} />
-                            <JellyOrb hue={328} size={30} shape="halo" prop="shield" mood="thinking" delay={-0.5} />
+                        <div className="space-y-2">
+                          <div className="flex items-center gap-2.5 py-0.5">
+                            <div className="inline-flex items-center gap-1.5" aria-hidden="true">
+                              <JellyOrb hue={28} size={30} shape="ears" prop="lens" mood="thinking" delay={0} />
+                              <JellyOrb hue={172} size={30} shape="sprout" prop="specs" mood="thinking" delay={-0.25} />
+                              <JellyOrb hue={328} size={30} shape="halo" prop="shield" mood="thinking" delay={-0.5} />
+                            </div>
+                            <span className="text-sm text-[var(--ink-secondary)]">
+                              {streamPhase || 'Thinking...'}
+                            </span>
                           </div>
-                          <span className="text-sm text-[var(--ink-secondary)]">
-                            {streamPhase || 'Thinking...'}
-                          </span>
+                          {liveWork?.squad && liveWork.squad.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5 text-[10.5px]">
+                              {liveWork.squad.map((w, idx) => (
+                                <span key={`${w.role}-${idx}`} className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-[var(--ink-secondary)]">
+                                  <span className="w-1.5 h-1.5 rounded-full" style={{ background: w.status === 'complete' ? 'var(--status-ok)' : w.status === 'failed' ? 'var(--status-err)' : '#d97706' }} />
+                                  {w.role}
+                                </span>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
@@ -974,6 +1143,11 @@ export function ChatView({
           </div>
         )}
       </div>
+
+      {/* Slide-over Live Artifact Canvas */}
+      {activeArtifact && (
+        <ArtifactCanvas artifact={activeArtifact} onClose={() => setActiveArtifact(null)} />
+      )}
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { Brain, CheckCircle2, Plus, ShieldAlert, Terminal, Trash2, XCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { apiFetch } from '../api';
+import { BenchmarkPanel } from './BenchAndAccountPanels';
 import { JellyOrb, type JellyProp, type JellyShape } from './JellyOrb';
 
 const ROLE_SHAPES: Record<string, JellyShape> = {
@@ -557,6 +558,9 @@ export function AgentsView({ session, routingMode }: AgentsViewProps) {
             </div>
           ))}
         </section>
+
+        {/* Measured Model Benchmark Leaderboard */}
+        <BenchmarkPanel routingMode={routingMode} />
       </div>
     </div>
   );

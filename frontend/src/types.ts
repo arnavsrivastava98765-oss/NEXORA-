@@ -89,6 +89,28 @@ export interface ConversationSummary {
   updated_at: string;
 }
 
+export interface WorkTraceTool {
+  tool: string;
+  status: string;
+  summary: string;
+}
+
+export interface WorkTraceWorker {
+  role: string;
+  subtask: string;
+  status: string;
+  latency_ms?: number | null;
+}
+
+export interface WorkTrace {
+  difficulty?: string;
+  performance_mode?: string;
+  tools?: WorkTraceTool[];
+  squad?: WorkTraceWorker[];
+  vision_images?: number;
+  memory_saved?: boolean;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant' | 'system';
@@ -103,6 +125,7 @@ export interface ChatMessage {
   latency_ms?: number | null;
   status: string;
   error_message?: string | null;
+  work_trace?: WorkTrace | null;
   hosted_disclosed?: boolean;
   created_at?: string;
 }
@@ -113,6 +136,54 @@ export interface AttachmentMeta {
   mime_type: string;
   size_bytes: number;
   sha256: string;
+  is_image?: boolean;
+}
+
+export interface MemoryItem {
+  id: string;
+  category: string;
+  source: string;
+  content: string;
+  tags: string[];
+  score?: number;
+  has_vector?: boolean;
+  updated_at?: string;
+}
+
+export interface BenchmarkTaskResult {
+  task: string;
+  label: string;
+  passed: boolean;
+  score: number;
+  latency_ms: number;
+  ttft_ms?: number | null;
+  detail: string;
+}
+
+export interface BenchmarkResult {
+  provider: string;
+  model: string;
+  score_pct: number;
+  passed_count: number;
+  total_tasks: number;
+  avg_latency_ms: number | null;
+  avg_ttft_ms: number | null;
+  tasks: BenchmarkTaskResult[];
+  updated_at?: string;
+}
+
+export interface CloudSandboxStatus {
+  configured: boolean;
+  provider: string;
+  reason: string;
+}
+
+export interface AuthStatus {
+  signed_in: boolean;
+  user: { id: string; email: string; display_name: string } | null;
+  owner_mode: string;
+  byok_vault_available: boolean;
+  byok_vault_reason: string;
 }
 
 export interface ConversationDetail extends ConversationSummary {

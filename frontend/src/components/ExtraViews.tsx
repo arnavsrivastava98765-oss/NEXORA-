@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { apiFetch } from '../api';
+import { AccountVaultPanel, MemoryPanel } from './BenchAndAccountPanels';
 import { JellyOrb } from './JellyOrb';
 import type {
   IntegrationItem,
@@ -604,6 +605,16 @@ export function SettingsView({
             className="focus-ring field w-full px-3 py-2 text-xs"
           />
         </section>
+
+        {/* Persistent Memory & RAG */}
+        <div className="pt-6 border-t border-[var(--border-subtle)]">
+          <MemoryPanel />
+        </div>
+
+        {/* Optional Accounts, Encrypted BYOK Vault & Cloud Sandbox */}
+        <div className="pt-6 border-t border-[var(--border-subtle)]">
+          <AccountVaultPanel />
+        </div>
 
         {/* Integrations */}
         <section className="pt-6 border-t border-[var(--border-subtle)] space-y-3">
