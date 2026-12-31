@@ -652,8 +652,13 @@ class GroqAdapter(OpenAICompatibleBaseAdapter):
         return validate_remote_provider_url(self.settings.groq_base_url, allow_loopback_http=False)
 
     def status(self) -> ProviderStatus:
+        import os as _os
+
         st = super().status()
-        st.note = "Free fast OpenAI-compatible tier (no credit card; model limits vary)."
+        if not st.configured and _os.environ.get("GROK_API_KEY", "").strip():
+            st.note = "Detected GROK_API_KEY in env — rename it to GROQ_API_KEY (if gsk_...) or XAI_API_KEY (if xai-...), then Redeploy."
+        else:
+            st.note = "Free fast OpenAI-compatible tier (no credit card; model limits vary)."
         return st
 
     async def list_models(self) -> list[ModelInfo]:
@@ -740,12 +745,46 @@ class CustomOpenAIAdapter(OpenAICompatibleBaseAdapter):
         self._url_override = base_url_override.strip()
         self._label_override = label_override.strip()
 
+    def _xai_fallback_key(self) -> str:
+        import os as _os
+
+        return _os.environ.get("XAI_API_KEY", "").strip()
+
     @property
     def label(self) -> str:  # type: ignore[override]
-        return self._label_override or self.settings.custom_openai_name or "Custom OpenAI-Compatible"
+        if self._label_override:
+            return self._label_override
+        if self.settings.custom_openai_name and self.settings.custom_openai_name != "Custom OpenAI-Compatible":
+            return self.settings.custom_openai_name
+        if not self._raw_explicit_url() and self._xai_fallback_key():
+            return "xAI Grok"
+        return self.settings.custom_openai_name or "Custom OpenAI-Compatible"
+
+    def _raw_explicit_url(self) -> str:
+        return self._url_override or self.settings.custom_openai_base_url.strip()
 
     def _raw_url(self) -> str:
-        return self._url_override or self.settings.custom_openai_base_url.strip()
+        explicit = self._raw_explicit_url()
+        if explicit:
+            return explicit
+        if self._xai_fallback_key():
+            return "https://api.x.ai/v1"
+        return ""
+
+    def _auth_headers(self) -> dict[str, str]:
+        key, _ = get_secret(self.secret_slot, self.settings)
+        if not key:
+            key = self._xai_fallback_key()
+        if not key:
+            raise ProviderError(
+                f"{self.label} is not configured. Set CUSTOM_OPENAI_API_KEY + CUSTOM_OPENAI_BASE_URL (or XAI_API_KEY) in Settings or env.",
+                provider=self.id,
+            )
+        return {
+            "Authorization": f"Bearer {key}",
+            "Content-Type": "application/json",
+            "User-Agent": "NEXORA-FRIDAY/1.0",
+        }
 
     def _base_url(self) -> str:
         raw = self._raw_url()
@@ -757,17 +796,39 @@ class CustomOpenAIAdapter(OpenAICompatibleBaseAdapter):
         )
 
     def status(self) -> ProviderStatus:
+        import os as _os
+
+        key_st = get_secret_status(self.secret_slot, self.settings)
+        has_xai = bool(self._xai_fallback_key())
+        has_grok_typo = bool(_os.environ.get("GROK_API_KEY", "").strip())
         if not self._raw_url():
+            note = "Enter any HTTPS OpenAI-compatible Base URL + API key (or set XAI_API_KEY in Vercel env)."
+            if key_st.configured:
+                note = "API key IS set — just set CUSTOM_OPENAI_BASE_URL (e.g. https://api.x.ai/v1) and Save/Redeploy."
+            elif has_grok_typo:
+                note = "Detected GROK_API_KEY in env — rename it to XAI_API_KEY (if xai-...) or GROQ_API_KEY (if gsk_...), then Redeploy."
             return ProviderStatus(
                 id=self.id,
                 label=self.label,
                 configured=False,
                 local=False,
                 hosted_disclosure_required=True,
-                secret_source=get_secret_status(self.secret_slot, self.settings).source,
+                secret_source=key_st.source,
                 endpoint_host="(not set)",
                 verification_status="not_configured",
-                note="Enter any HTTPS OpenAI-compatible Base URL + API key in Settings.",
+                note=note,
+            )
+        if not key_st.configured and has_xai:
+            return ProviderStatus(
+                id=self.id,
+                label=self.label,
+                configured=True,
+                local=False,
+                hosted_disclosure_required=True,
+                secret_source="env",
+                endpoint_host=self._raw_url(),
+                verification_status="untested",
+                note="Detected XAI_API_KEY in env (https://api.x.ai/v1).",
             )
         st = super().status()
         from urllib.parse import urlparse

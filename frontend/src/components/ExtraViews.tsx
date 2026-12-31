@@ -512,7 +512,13 @@ export function SettingsView({
                     <div className="w-44 text-xs font-medium">{p.label}</div>
                     {cloudMode ? (
                       <div className="flex-1 min-w-40 text-[11px] font-mono text-[var(--ink-muted)]">
-                        {ENV_VAR_LABELS[p.id] || p.id.toUpperCase()} ({p.configured ? 'set' : 'not set in Vercel env'})
+                        {ENV_VAR_LABELS[p.id] || p.id.toUpperCase()} (
+                        {p.configured
+                          ? 'set'
+                          : p.secret_source !== 'none'
+                            ? 'key set · missing URL/ID'
+                            : 'not set in Vercel env'}
+                        )
                       </div>
                     ) : (
                       <>
