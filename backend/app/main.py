@@ -4,6 +4,7 @@ import hmac
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from urllib.parse import urlparse
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -84,10 +85,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # 3. Origin + CSRF + rate limit on mutating API calls
         if request.method not in _SAFE_METHODS and request.url.path.startswith("/api/"):
             origin = request.headers.get("origin")
-            if origin and origin.rstrip("/") not in cfg.allowed_origins:
-                return _apply_security_headers(
-                    JSONResponse(status_code=403, content={"detail": "Cross-origin mutating request blocked."})
+            if origin:
+                orig_norm = origin.rstrip("/")
+                parsed_orig = urlparse(orig_norm)
+                host_hdr = (request.headers.get("host") or "").strip().lower()
+                is_same_vercel_origin = (
+                    cfg.is_vercel
+                    and parsed_orig.scheme == "https"
+                    and bool(host_hdr)
+                    and parsed_orig.netloc.lower() == host_hdr
                 )
+                if orig_norm not in cfg.allowed_origins and not is_same_vercel_origin:
+                    return _apply_security_headers(
+                        JSONResponse(status_code=403, content={"detail": "Cross-origin mutating request blocked."})
+                    )
             if cfg.nexora_env != "test" and request.url.path not in _CSRF_EXEMPT_PATHS:
                 csrf_hdr = request.headers.get("x-nexora-csrf")
                 if not app.state.csrf.verify(csrf_hdr):

@@ -71,6 +71,34 @@ class RankedModel:
     avg_latency_ms: float | None = None
 
 
+# Honest cold-start hints strictly from real 2026-12-31 live NVIDIA NIM probes.
+# Only applied when observed_runs == 0; fresh local run metrics always override immediately.
+_COLD_START_VERIFIED_NVIDIA = frozenset(
+    {
+        "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "poolside/laguna-xs-2.1",
+        "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        "qwen/qwen4-35b-a3b",
+        "thinkingmachines/inkling-2-small",
+        "thinkingmachines/inkling-2-mini",
+        "nvidia/nemotron-3-ultra-550b-a55b",
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+    }
+)
+_COLD_START_UNRESPONSIVE_NVIDIA = frozenset(
+    {
+        "minimaxai/minimax-m3.1-flash",
+        "nvidia/nemotron-3.5-bolt-e4b",
+        "z-ai/glm-5.3-flash",
+        "moonshotai/kimi-k3.1-pro",
+        "stepfun-ai/step-5-preview",
+        "google/gemma-3-12b-it",
+        "google/gemma-3-4b-it",
+        "nvidia/cosmos-reason2-8b",
+    }
+)
+
+
 def _load_metrics(db: Session) -> dict[tuple[str, str], ModelMetric]:
     return {(m.provider, m.model): m for m in db.query(ModelMetric).all()}
 
@@ -200,6 +228,13 @@ def rank_models_for_role(
                 if metric.avg_latency_ms < 2500:
                     score += 0.4
                     reasons.append(f"fast ({int(metric.avg_latency_ms)}ms)")
+        elif m.provider == "nvidia":
+            if m.id in _COLD_START_VERIFIED_NVIDIA:
+                score += 1.0
+                reasons.append("prior probe: responded live")
+            elif m.id in _COLD_START_UNRESPONSIVE_NVIDIA:
+                score -= 10.0
+                reasons.append("prior probe: timed out/404")
 
         if not reasons:
             reasons.append("discovered (capabilities unknown)")

@@ -173,14 +173,32 @@ export function MediaView() {
   );
 }
 
+const ENV_VAR_LABELS: Record<string, string> = {
+  nvidia: 'NVIDIA_API_KEY',
+  openrouter: 'OPENROUTER_API_KEY',
+  groq: 'GROQ_API_KEY',
+  cloudflare: 'CLOUDFLARE_API_TOKEN',
+  openai: 'OPENAI_API_KEY',
+  anthropic: 'ANTHROPIC_API_KEY',
+  gemini: 'GEMINI_API_KEY',
+  custom_openai: 'CUSTOM_OPENAI_API_KEY',
+};
+
 interface SettingsViewProps {
   personalities: Personality[];
   prefs: Preferences;
+  cloudMode?: boolean;
   onPrefsChanged: (p: Preferences) => void;
   onModelsChanged: () => void;
 }
 
-export function SettingsView({ personalities, prefs, onPrefsChanged, onModelsChanged }: SettingsViewProps) {
+export function SettingsView({
+  personalities,
+  prefs,
+  cloudMode = false,
+  onPrefsChanged,
+  onModelsChanged,
+}: SettingsViewProps) {
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
   const [providerCfg, setProviderCfg] = useState<ProviderConfig>({
     custom_openai_base_url: '',
@@ -288,20 +306,36 @@ export function SettingsView({ personalities, prefs, onPrefsChanged, onModelsCha
     await loadAll();
   };
 
-  const primaryOrder = ['nvidia', 'openrouter', 'ollama'];
+  const primaryOrder = cloudMode ? ['nvidia', 'openrouter'] : ['nvidia', 'openrouter', 'ollama'];
   const primaryProviders = providers
     .filter((p) => primaryOrder.includes(p.id))
     .sort((a, b) => primaryOrder.indexOf(a.id) - primaryOrder.indexOf(b.id));
-  const otherProviders = providers.filter((p) => !primaryOrder.includes(p.id));
+  const otherProviders = providers.filter((p) => !primaryOrder.includes(p.id) && !(cloudMode && p.id === 'ollama'));
 
   return (
     <div className="h-full overflow-y-auto px-6 py-8">
       <div className="max-w-3xl mx-auto space-y-10">
         <header>
           <h1 className="font-display text-2xl font-medium tracking-tight">Settings</h1>
-          <p className="text-sm text-[var(--ink-secondary)] mt-1.5">
-            Running locally on your PC with zero extra downloads needed. Paste a free <strong>NVIDIA NIM</strong> key below to unlock Llama, DeepSeek, Mistral, Gemma &amp; Nemotron. Keys live only in OS Credential Manager or <code className="font-mono">.env</code>.
-          </p>
+          {cloudMode ? (
+            <p className="text-sm text-[var(--ink-secondary)] mt-1.5">
+              Running in <strong>Cloud mode (Vercel)</strong>. API keys cannot be saved from this web box on serverless Linux — set{' '}
+              <code className="font-mono">NVIDIA_API_KEY</code> in{' '}
+              <a
+                href="https://vercel.com/arnavvv/nexora-/settings/environment-variables"
+                target="_blank"
+                rel="noreferrer"
+                className="text-[var(--accent)] underline underline-offset-2"
+              >
+                Vercel → Environment Variables
+              </a>
+              , then click <strong>Deployments → Redeploy</strong>.
+            </p>
+          ) : (
+            <p className="text-sm text-[var(--ink-secondary)] mt-1.5">
+              Running locally on your PC with zero extra downloads needed. Paste a free <strong>NVIDIA NIM</strong> key below to unlock Llama, DeepSeek, Mistral, Gemma &amp; Nemotron. Keys live only in OS Credential Manager or <code className="font-mono">.env</code>.
+            </p>
+          )}
         </header>
 
         {banner && (
@@ -366,50 +400,91 @@ export function SettingsView({ personalities, prefs, onPrefsChanged, onModelsCha
 
               {p.id === 'nvidia' && (
                 <div className="space-y-2 pl-11">
-                  <div className="flex gap-2">
-                    <input
-                      type="password"
-                      placeholder="Paste your NVIDIA NIM API key (nvapi-...)"
-                      value={secretInputs.nvidia || ''}
-                      onChange={(e) => setSecretInputs((prev) => ({ ...prev, nvidia: e.target.value }))}
-                      onKeyDown={(e) => e.key === 'Enter' && saveSecret('nvidia', true)}
-                      className="focus-ring field flex-1 px-3 py-1.5 text-xs font-mono"
-                    />
-                    <button type="button" onClick={() => saveSecret('nvidia', true)} className="focus-ring btn-primary px-3.5 text-xs">
-                      Save &amp; Discover
-                    </button>
-                  </div>
-                  <div className="text-[11px] text-[var(--ink-muted)]">
-                    Get or rotate a free key at{' '}
-                    <a href="https://build.nvidia.com" target="_blank" rel="noreferrer" className="text-[var(--accent)] underline underline-offset-2">
-                      build.nvidia.com
-                    </a>{' '}
-                    (no credit card, prototyping rate limit up to ~40 RPM). Saved straight to Windows Credential Manager.
-                  </div>
+                  {cloudMode ? (
+                    <div className="text-xs text-[var(--ink-secondary)]">
+                      {p.configured ? (
+                        <span className="text-[var(--status-ok)]">
+                          Detected <code className="font-mono">NVIDIA_API_KEY</code> from environment. Click <strong>Discover</strong> to verify live models.
+                        </span>
+                      ) : (
+                        <>
+                          Add <code className="font-mono">NVIDIA_API_KEY</code> (Production + Preview) in{' '}
+                          <a
+                            href="https://vercel.com/arnavvv/nexora-/settings/environment-variables"
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-[var(--accent)] underline underline-offset-2"
+                          >
+                            Vercel → Environment Variables
+                          </a>
+                          , then click <strong>Redeploy</strong>.
+                        </>
+                      )}
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex gap-2">
+                        <input
+                          type="password"
+                          placeholder="Paste your NVIDIA NIM API key (nvapi-...)"
+                          value={secretInputs.nvidia || ''}
+                          onChange={(e) => setSecretInputs((prev) => ({ ...prev, nvidia: e.target.value }))}
+                          onKeyDown={(e) => e.key === 'Enter' && saveSecret('nvidia', true)}
+                          className="focus-ring field flex-1 px-3 py-1.5 text-xs font-mono"
+                        />
+                        <button type="button" onClick={() => saveSecret('nvidia', true)} className="focus-ring btn-primary px-3.5 text-xs">
+                          Save &amp; Discover
+                        </button>
+                      </div>
+                      <div className="text-[11px] text-[var(--ink-muted)]">
+                        Get or rotate a free key at{' '}
+                        <a href="https://build.nvidia.com" target="_blank" rel="noreferrer" className="text-[var(--accent)] underline underline-offset-2">
+                          build.nvidia.com
+                        </a>{' '}
+                        (no credit card, prototyping rate limit up to ~40 RPM). Saved straight to Windows Credential Manager.
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
 
               {p.id === 'openrouter' && (
                 <div className="space-y-2 pl-11">
-                  <div className="flex gap-2">
-                    <input
-                      type="password"
-                      placeholder="Or paste an OpenRouter API key"
-                      value={secretInputs.openrouter || ''}
-                      onChange={(e) => setSecretInputs((prev) => ({ ...prev, openrouter: e.target.value }))}
-                      className="focus-ring field flex-1 px-3 py-1.5 text-xs"
-                    />
-                    <button type="button" onClick={() => saveSecret('openrouter', true)} className="focus-ring btn-quiet px-3.5 text-xs">
-                      Save
-                    </button>
-                  </div>
-                  <div className="text-[11px] text-[var(--ink-muted)]">
-                    If browser sign-in gets blocked, create a free key at{' '}
-                    <a href="https://openrouter.ai/keys" target="_blank" rel="noreferrer" className="text-[var(--accent)] underline underline-offset-2">
-                      openrouter.ai/keys
-                    </a>{' '}
-                    and paste it above (saved straight to Windows Credential Manager).
-                  </div>
+                  {cloudMode ? (
+                    <div className="text-xs text-[var(--ink-secondary)]">
+                      {p.configured ? (
+                        <span className="text-[var(--status-ok)]">
+                          Detected <code className="font-mono">OPENROUTER_API_KEY</code> from environment.
+                        </span>
+                      ) : (
+                        <>
+                          Optional: add <code className="font-mono">OPENROUTER_API_KEY</code> in Vercel Environment Variables and Redeploy.
+                        </>
+                      )}
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex gap-2">
+                        <input
+                          type="password"
+                          placeholder="Or paste an OpenRouter API key"
+                          value={secretInputs.openrouter || ''}
+                          onChange={(e) => setSecretInputs((prev) => ({ ...prev, openrouter: e.target.value }))}
+                          className="focus-ring field flex-1 px-3 py-1.5 text-xs"
+                        />
+                        <button type="button" onClick={() => saveSecret('openrouter', true)} className="focus-ring btn-quiet px-3.5 text-xs">
+                          Save
+                        </button>
+                      </div>
+                      <div className="text-[11px] text-[var(--ink-muted)]">
+                        If browser sign-in gets blocked, create a free key at{' '}
+                        <a href="https://openrouter.ai/keys" target="_blank" rel="noreferrer" className="text-[var(--accent)] underline underline-offset-2">
+                          openrouter.ai/keys
+                        </a>{' '}
+                        and paste it above (saved straight to Windows Credential Manager).
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
             </div>
@@ -432,14 +507,22 @@ export function SettingsView({ personalities, prefs, onPrefsChanged, onModelsCha
                 <div key={p.id} className="py-3 space-y-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <div className="w-44 text-xs font-medium">{p.label}</div>
-                    <input
-                      type="password"
-                      placeholder={`${p.label} API key`}
-                      value={secretInputs[p.id] || ''}
-                      onChange={(e) => setSecretInputs((prev) => ({ ...prev, [p.id]: e.target.value }))}
-                      className="focus-ring field flex-1 min-w-40 px-2.5 py-1.5 text-xs"
-                    />
-                    <button type="button" onClick={() => saveSecret(p.id, true)} className="focus-ring btn-quiet px-3 py-1 text-xs">Save</button>
+                    {cloudMode ? (
+                      <div className="flex-1 min-w-40 text-[11px] font-mono text-[var(--ink-muted)]">
+                        {ENV_VAR_LABELS[p.id] || p.id.toUpperCase()} ({p.configured ? 'set' : 'not set in Vercel env'})
+                      </div>
+                    ) : (
+                      <>
+                        <input
+                          type="password"
+                          placeholder={`${p.label} API key`}
+                          value={secretInputs[p.id] || ''}
+                          onChange={(e) => setSecretInputs((prev) => ({ ...prev, [p.id]: e.target.value }))}
+                          className="focus-ring field flex-1 min-w-40 px-2.5 py-1.5 text-xs"
+                        />
+                        <button type="button" onClick={() => saveSecret(p.id, true)} className="focus-ring btn-quiet px-3 py-1 text-xs">Save</button>
+                      </>
+                    )}
                     <button type="button" onClick={() => discover(p.id)} className="focus-ring btn-quiet px-3 py-1 text-xs">Test</button>
                   </div>
                   {p.id === 'cloudflare' && (

@@ -180,6 +180,29 @@ def test_select_chat_role_routing() -> None:
     assert select_chat_role("Compare Redis vs SQLite for caching") == "RESEARCHER"
 
 
+def test_cold_start_nvidia_ranking_avoids_unresponsive_models(tmp_settings: Settings) -> None:
+    from app.database.session import Base
+    from app.services.model_ranker import rank_models_for_role, record_model_outcome
+
+    eng, sf = init_db(tmp_settings)
+    Base.metadata.create_all(bind=eng)
+    models = [
+        ModelInfo(provider="nvidia", id="minimaxai/minimax-m3.1-flash", display_name="Minimax", local=False, is_free=True),
+        ModelInfo(provider="nvidia", id="nvidia/nemotron-3.5-bolt-e4b", display_name="Bolt", local=False, is_free=True),
+        ModelInfo(provider="nvidia", id="google/gemma-3-12b-it", display_name="Gemma", local=False, is_free=True),
+        ModelInfo(provider="nvidia", id="nvidia/nemotron-3.5-lightning-30b-a3b", display_name="Lightning", local=False, is_free=True),
+        ModelInfo(provider="nvidia", id="poolside/laguna-xs-2.1", display_name="Laguna", local=False, is_free=True),
+    ]
+    with sf() as db:
+        ranked = rank_models_for_role(models, "CHAT", db)
+        assert ranked[0].id in {"nvidia/nemotron-3.5-lightning-30b-a3b", "poolside/laguna-xs-2.1"}
+        assert ranked[-1].id in {"minimaxai/minimax-m3.1-flash", "nvidia/nemotron-3.5-bolt-e4b", "google/gemma-3-12b-it"}
+        # Once a real observation exists, it overrides the cold-start hint
+        record_model_outcome(db, "nvidia", "minimaxai/minimax-m3.1-flash", success=True, latency_ms=500)
+        reranked = rank_models_for_role(models, "CHAT", db)
+        assert reranked[0].id == "minimaxai/minimax-m3.1-flash"
+
+
 def test_role_auto_failover_on_429(tmp_settings: Settings, tmp_path: Path) -> None:
     _eng, sf = init_db(tmp_settings)
     from app.database.session import Base

@@ -262,6 +262,7 @@ export default function App() {
             <SettingsView
               personalities={personalities}
               prefs={prefs}
+              cloudMode={Boolean(session?.cloud_mode)}
               onPrefsChanged={setPrefs}
               onModelsChanged={() => loadModels(prefs.routing_mode, true)}
             />

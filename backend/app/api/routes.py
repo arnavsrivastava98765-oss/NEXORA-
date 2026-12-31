@@ -362,18 +362,22 @@ def list_personalities() -> list[dict[str, Any]]:
 
 
 @router.get("/preferences")
-def get_preferences(db: Session = Depends(get_db)) -> dict[str, Any]:
+def get_preferences(db: Session = Depends(get_db), settings: Settings = Depends(get_settings)) -> dict[str, Any]:
     return {
         "default_personality": _get_pref(db, "default_personality", "signature"),
         "routing_mode": _get_pref(db, "routing_mode", "all"),
         "user_instructions": _get_pref(db, "user_instructions", ""),
         "role_overrides": _get_pref(db, "role_overrides", {}),
-        "require_hosted_confirmation": _get_pref(db, "require_hosted_confirmation", True),
+        "require_hosted_confirmation": _get_pref(db, "require_hosted_confirmation", not settings.is_vercel),
     }
 
 
 @router.put("/preferences")
-def update_preferences(body: PreferencesPatch, db: Session = Depends(get_db)) -> dict[str, Any]:
+def update_preferences(
+    body: PreferencesPatch,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
     if body.default_personality is not None:
         if body.default_personality not in PERSONALITIES:
             raise HTTPException(400, "Unknown personality.")
@@ -391,7 +395,7 @@ def update_preferences(body: PreferencesPatch, db: Session = Depends(get_db)) ->
         _set_pref(db, "role_overrides", cleaned)
     if body.require_hosted_confirmation is not None:
         _set_pref(db, "require_hosted_confirmation", body.require_hosted_confirmation)
-    return get_preferences(db)
+    return get_preferences(db, settings)
 
 
 # ---- Providers, Secrets & OpenRouter OAuth PKCE ----
@@ -815,7 +819,7 @@ async def stream_conversation(
     target_provider = (body.provider or conv.provider or "auto").strip()
     target_model = (body.model or conv.model or "auto").strip()
     personality = body.personality or conv.personality or "signature"
-    require_confirm = bool(_get_pref(db, "require_hosted_confirmation", True))
+    require_confirm = bool(_get_pref(db, "require_hosted_confirmation", not settings.is_vercel))
 
     # Build bounded conversation context + attachments (marked untrusted)
     history_rows = (
