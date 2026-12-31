@@ -654,8 +654,11 @@ class GroqAdapter(OpenAICompatibleBaseAdapter):
     def _grok_env_for_groq(self) -> str:
         import os as _os
 
-        raw = _os.environ.get("GROK_API_KEY", "").strip()
-        return raw if raw.startswith("gsk_") else ""
+        for env_name in ("GROK_API_KEY", "GROK_KEY"):
+            raw = _os.environ.get(env_name, "").strip()
+            if raw.startswith("gsk_"):
+                return raw
+        return ""
 
     def _auth_headers(self) -> dict[str, str]:
         key, _ = get_secret(self.secret_slot, self.settings)
@@ -770,12 +773,16 @@ class CustomOpenAIAdapter(OpenAICompatibleBaseAdapter):
     def _xai_fallback_key(self) -> str:
         import os as _os
 
-        direct = _os.environ.get("XAI_API_KEY", "").strip()
-        if direct:
-            return direct
-        grok_env = _os.environ.get("GROK_API_KEY", "").strip()
-        # Accept xai-... saved under GROK_API_KEY (skip gsk_... which belongs to GroqCloud)
-        return grok_env if grok_env and not grok_env.startswith("gsk_") else ""
+        for env_name in ("XAI_API_KEY", "XAI_KEY"):
+            direct = _os.environ.get(env_name, "").strip()
+            if direct:
+                return direct
+        # Accept non-gsk_ keys saved under GROK_API_KEY / GROK_KEY (gsk_ routes to GroqCloud)
+        for env_name in ("GROK_API_KEY", "GROK_KEY"):
+            grok_env = _os.environ.get(env_name, "").strip()
+            if grok_env and not grok_env.startswith("gsk_"):
+                return grok_env
+        return ""
 
     @property
     def label(self) -> str:  # type: ignore[override]

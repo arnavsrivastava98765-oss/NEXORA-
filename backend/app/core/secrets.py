@@ -50,6 +50,17 @@ SECRET_ENV_MAP: dict[str, str] = {
     "netlify": "NETLIFY_TOKEN",
 }
 
+# Common alternate env var names checked ONLY if the primary slot is empty (zero secret logging).
+SECRET_ENV_ALIASES: dict[str, tuple[str, ...]] = {
+    "nvidia": ("NVIDIA_KEY",),
+    "groq": ("GROQ_KEY",),
+    "openai": ("OPEN_AI_API_KEY", "OPENAI_KEY", "OPEN_AI_KEY"),
+    "gemini": ("GOOGLE_API_KEY", "GEMINI_KEY"),
+    "openrouter": ("OPEN_ROUTER_API_KEY", "OPENROUTER_KEY"),
+    "anthropic": ("CLAUDE_API_KEY", "ANTHROPIC_KEY"),
+    "custom_openai": ("CUSTOM_API_KEY",),
+}
+
 SecretSource = Literal["env", "keyring", "none"]
 
 
@@ -88,6 +99,12 @@ def get_secret(name: str, settings: Settings) -> tuple[str | None, SecretSource]
     cfg_val = str(getattr(settings, settings_attr, "") or "").strip()
     if cfg_val:
         return cfg_val, "env"
+
+    # Check documented alternate env names (e.g. OPEN_AI_API_KEY, OPENAI_KEY, GOOGLE_API_KEY)
+    for alias in SECRET_ENV_ALIASES.get(name, ()):
+        alias_val = os.environ.get(alias, "").strip()
+        if alias_val:
+            return alias_val, "env"
 
     # Fall back to OS Credential Manager (never plaintext SQLite)
     kr = _keyring_module()
