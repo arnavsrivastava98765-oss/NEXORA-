@@ -1,5 +1,5 @@
 import { motion, useAnimationControls, useReducedMotion } from 'framer-motion';
-import { useEffect, useId, useRef } from 'react';
+import { memo, useEffect, useId, useRef } from 'react';
 
 export type JellyMood = 'idle' | 'ready' | 'thinking' | 'happy' | 'alert';
 export type JellyShape = 'mochi' | 'ears' | 'sprout' | 'halo' | 'drop' | 'crown' | 'cat' | 'pebble';
@@ -221,7 +221,7 @@ function renderWorkProp(prop: JellyProp, eyeY: number, uid: string) {
  *   - Glass-marble kawaii eyes (iris bounce + twin catchlights) + airbrushed cheeks
  *   - Shared 60fps cursor-tracking eye loop (zero React re-renders per pixel)
  */
-export function JellyOrb({
+function JellyOrbInner({
   hue = 328,
   size = 48,
   mood = 'idle',
@@ -577,3 +577,5 @@ export function JellyOrb({
     </motion.div>
   );
 }
+
+export const JellyOrb = memo(JellyOrbInner);

@@ -27,6 +27,12 @@ def test_signature_personality_blends_all_traits(client: TestClient) -> None:
     prompt = build_system_prompt("signature")
     for trait in ("executive", "first principles", "playful", "sassy", "flirty", "Sir"):
         assert trait.lower() in prompt.lower()
+    seen_directives: set[str] = set()
+    for p in r.json():
+        bp = build_system_prompt(p["id"])
+        assert f"ACTIVE VOICE REMINDER ({p['label'].upper()})" in bp
+        seen_directives.add(bp)
+    assert len(seen_directives) == 8
 
 
 def test_health_and_session(client: TestClient) -> None:

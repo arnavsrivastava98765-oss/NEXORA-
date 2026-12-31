@@ -7,13 +7,26 @@ import {
   Settings,
   Sparkles,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { ApiError, apiFetch, setAuthToken, setCsrfToken } from './api';
-import { AgentsView } from './components/AgentsView';
 import { ChatView } from './components/ChatView';
-import { MediaView, ResearchView, SettingsView } from './components/ExtraViews';
 import { FridayAvatar } from './components/FridayAvatar';
-import { WorkspaceView } from './components/WorkspaceView';
+
+const WorkspaceView = lazy(() =>
+  import('./components/WorkspaceView').then((m) => ({ default: m.WorkspaceView }))
+);
+const AgentsView = lazy(() =>
+  import('./components/AgentsView').then((m) => ({ default: m.AgentsView }))
+);
+const ResearchView = lazy(() =>
+  import('./components/ExtraViews').then((m) => ({ default: m.ResearchView }))
+);
+const MediaView = lazy(() =>
+  import('./components/ExtraViews').then((m) => ({ default: m.MediaView }))
+);
+const SettingsView = lazy(() =>
+  import('./components/ExtraViews').then((m) => ({ default: m.SettingsView }))
+);
 import type {
   NavSection,
   Personality,
@@ -254,26 +267,34 @@ export default function App() {
               onOpenSettings={() => setSection('settings')}
             />
           )}
-          {section === 'workspace' && (
-            <WorkspaceView
-              activeProject={activeProject}
-              onProjectChanged={(p) => setActiveProject(p)}
-            />
-          )}
-          {section === 'agents' && (
-            <AgentsView session={session} routingMode={prefs.routing_mode} />
-          )}
-          {section === 'research' && <ResearchView />}
-          {section === 'media' && <MediaView />}
-          {section === 'settings' && (
-            <SettingsView
-              personalities={personalities}
-              prefs={prefs}
-              cloudMode={Boolean(session?.cloud_mode)}
-              onPrefsChanged={setPrefs}
-              onModelsChanged={() => loadModels(prefs.routing_mode, true)}
-            />
-          )}
+          <Suspense
+            fallback={
+              <div className="h-full flex items-center justify-center text-xs text-[var(--ink-muted)]">
+                Loading view...
+              </div>
+            }
+          >
+            {section === 'workspace' && (
+              <WorkspaceView
+                activeProject={activeProject}
+                onProjectChanged={(p) => setActiveProject(p)}
+              />
+            )}
+            {section === 'agents' && (
+              <AgentsView session={session} routingMode={prefs.routing_mode} />
+            )}
+            {section === 'research' && <ResearchView />}
+            {section === 'media' && <MediaView />}
+            {section === 'settings' && (
+              <SettingsView
+                personalities={personalities}
+                prefs={prefs}
+                cloudMode={Boolean(session?.cloud_mode)}
+                onPrefsChanged={setPrefs}
+                onModelsChanged={() => loadModels(prefs.routing_mode, true)}
+              />
+            )}
+          </Suspense>
         </div>
 
         <span

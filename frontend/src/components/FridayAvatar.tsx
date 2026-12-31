@@ -181,7 +181,7 @@ export function FridayAvatar({
     }
 
     const isMobile = typeof window !== 'undefined' && window.innerWidth < 640;
-    const dpr = Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2.0);
+    const dpr = Math.min(window.devicePixelRatio || 1, isMobile ? 1.25 : 1.5);
     renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     renderer.setPixelRatio(dpr);
     renderer.setSize(size, size);
@@ -198,9 +198,9 @@ export function FridayAvatar({
     const initPal = CINEMA_PALETTES[modeRef.current];
     const addBlend = makeAdditive();
     const premul = makePremul();
-    const raySteps = isMobile ? 14 : 22;
-    const maxParticles = isMobile ? 18000 : 42000;
-    const streakCount = isMobile ? 1200 : 2800;
+    const baseRaySteps = isMobile ? 10 : 16;
+    const maxParticles = isMobile ? 12000 : 26000;
+    const streakCount = isMobile ? 900 : 1800;
     const disposables: Array<{ dispose: () => void }> = [];
 
     // ─── LAYER 0: Animated Floor Caustic Light Bounce Pool ───
@@ -234,7 +234,7 @@ export function FridayAvatar({
         uTime: { value: 0 },
         uEnergy: { value: 0 },
         uAudio: { value: 0 },
-        uSteps: { value: raySteps },
+        uSteps: { value: baseRaySteps },
         uModeSpeed: { value: initPal.speed },
         uModeScale: { value: initPal.scale },
         uPointer: { value: new THREE.Vector2(0, 0) },
@@ -435,6 +435,14 @@ export function FridayAvatar({
     window.addEventListener('pointermove', onMove, { passive: true });
 
     let rafId = 0;
+    let disposed = false;
+    let tabHidden = typeof document !== 'undefined' && document.hidden;
+    let inView = true;
+    let ecoMode = false;
+    let lastFrameAt = 0;
+    let frameSamples = 0;
+    let frameTimeSum = 0;
+    let warmupFrames = 0;
     const t0 = performance.now();
     let energy = 0;
     let smoothAudio = 0;
@@ -449,12 +457,44 @@ export function FridayAvatar({
     const tgtAcc = new THREE.Color();
     const tgtMetal = new THREE.Color();
 
+    const scheduleNext = () => {
+      if (disposed || prefersReduced || tabHidden || !inView) return;
+      rafId = requestAnimationFrame(tick);
+    };
+
     const lerp = 0.085;
     const tick = (now: number) => {
+      if (disposed || tabHidden || !inView) return;
+      // Eco GPU governor caps to ~30fps on weak/throttling hardware so UI stays snappy & cool
+      if (ecoMode && lastFrameAt > 0 && now - lastFrameAt < 31) {
+        scheduleNext();
+        return;
+      }
+      if (!prefersReduced && lastFrameAt > 0 && !ecoMode) {
+        const dt = now - lastFrameAt;
+        if (warmupFrames < 8) {
+          warmupFrames++;
+        } else if (dt < 250) {
+          frameTimeSum += dt;
+          frameSamples++;
+          if (frameSamples >= 24) {
+            if (frameTimeSum / frameSamples > 30) {
+              ecoMode = true;
+              coreMat.uniforms.uSteps.value = 10;
+            }
+            frameSamples = 0;
+            frameTimeSum = 0;
+          }
+        }
+      }
+      lastFrameAt = now;
+
       const elapsed = prefersReduced ? 3.8 : (now - t0) / 1000;
       const st = stateRef.current;
       const m = modeRef.current;
       const pal = CINEMA_PALETTES[m];
+      const ecoCut = ecoMode ? 0.56 : 1.0;
+      const ecoStreakCut = ecoMode ? 0.62 : 1.0;
 
       const targetEnergy =
         st === 'streaming' ? 1.0 : st === 'alert' ? 0.85 : m === 'ultra' ? 0.62 : m === 'efficient' ? 0.24 : 0.0;
@@ -531,7 +571,7 @@ export function FridayAvatar({
       partMat.uniforms.uEnergy.value = energy;
       partMat.uniforms.uSpeed.value += (pal.speed - partMat.uniforms.uSpeed.value) * lerp;
       partMat.uniforms.uModeScale.value += (pal.scale - partMat.uniforms.uModeScale.value) * lerp;
-      partMat.uniforms.uParticleCut.value += (pal.particleCut - partMat.uniforms.uParticleCut.value) * lerp;
+      partMat.uniforms.uParticleCut.value += (pal.particleCut * ecoCut - partMat.uniforms.uParticleCut.value) * lerp;
       partMat.uniforms.uTurbulence.value += (pal.turbulence - partMat.uniforms.uTurbulence.value) * lerp;
       partMat.uniforms.uInk.value.lerp(tgtInk, lerp);
       partMat.uniforms.uDeep.value.lerp(tgtDeep, lerp);
@@ -546,7 +586,7 @@ export function FridayAvatar({
       streakMat.uniforms.uAudio.value = smoothAudio;
       streakMat.uniforms.uSpeed.value += (pal.speed - streakMat.uniforms.uSpeed.value) * lerp;
       streakMat.uniforms.uModeScale.value += (pal.scale - streakMat.uniforms.uModeScale.value) * lerp;
-      streakMat.uniforms.uStreakCut.value += (pal.streakCut - streakMat.uniforms.uStreakCut.value) * lerp;
+      streakMat.uniforms.uStreakCut.value += (pal.streakCut * ecoStreakCut - streakMat.uniforms.uStreakCut.value) * lerp;
       streakMat.uniforms.uPointer.value.copy(curPtr);
       streakMat.uniforms.uDeep.value.lerp(tgtDeep, lerp);
       streakMat.uniforms.uMid.value.lerp(tgtMid, lerp);
@@ -585,14 +625,49 @@ export function FridayAvatar({
       ribbons.rotation.z = prefersReduced ? 0.08 : elapsed * 0.035 * spd;
 
       pipeline.render(renderer, scene, camera, bloomStr);
-      if (!prefersReduced) {
+      scheduleNext();
+    };
+
+    const onVisibility = () => {
+      tabHidden = document.hidden;
+      if (!tabHidden && !prefersReduced && inView && !disposed) {
+        lastFrameAt = 0;
+        cancelAnimationFrame(rafId);
         rafId = requestAnimationFrame(tick);
+      } else {
+        cancelAnimationFrame(rafId);
       }
     };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    let io: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      io = new IntersectionObserver(
+        (entries) => {
+          const vis = entries.some((e) => e.isIntersecting);
+          if (vis !== inView) {
+            inView = vis;
+            if (inView && !tabHidden && !prefersReduced && !disposed) {
+              lastFrameAt = 0;
+              cancelAnimationFrame(rafId);
+              rafId = requestAnimationFrame(tick);
+            } else {
+              cancelAnimationFrame(rafId);
+            }
+          }
+        },
+        { threshold: 0.05 }
+      );
+      io.observe(host);
+    }
+
     rafId = requestAnimationFrame(tick);
 
     return () => {
+      disposed = true;
       cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange', onVisibility);
+      io?.disconnect();
       window.removeEventListener('pointermove', onMove);
       disposables.forEach((d) => d.dispose());
       envTex.dispose();

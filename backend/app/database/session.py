@@ -36,8 +36,14 @@ _engine: Engine | None = None
 _session_factory: sessionmaker[Session] | None = None
 
 
+_schema_verified_urls: set[str] = set()
+
+
 def ensure_owner_columns(engine: Engine) -> None:
-    """Idempotently add owner_id columns + indexes to pre-existing SQLite/Postgres tables."""
+    """Idempotently add owner_id columns + indexes once per engine URL per process."""
+    cache_key = str(engine.url)
+    if cache_key in _schema_verified_urls:
+        return
     inspector = inspect(engine)
     existing_tables = set(inspector.get_table_names())
     targets = ("conversations", "research_runs", "media_jobs")
@@ -56,6 +62,12 @@ def ensure_owner_columns(engine: Engine) -> None:
             conn.execute(
                 text(f"CREATE INDEX IF NOT EXISTS ix_{table}_owner_id ON {table} (owner_id)")
             )
+    if (
+        ":memory:" not in cache_key
+        and cache_key != "sqlite://"
+        and all(t in existing_tables for t in targets)
+    ):
+        _schema_verified_urls.add(cache_key)
 
 
 def init_db(settings: Settings | None = None) -> tuple[Engine, sessionmaker[Session]]:
