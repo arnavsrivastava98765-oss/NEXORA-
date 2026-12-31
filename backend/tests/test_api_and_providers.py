@@ -31,6 +31,8 @@ def test_signature_personality_blends_all_traits(client: TestClient) -> None:
     for p in r.json():
         bp = build_system_prompt(p["id"])
         assert f"ACTIVE VOICE REMINDER ({p['label'].upper()})" in bp
+        assert "no facial reactions" in bp.lower()
+        assert "short" in bp.lower()
         seen_directives.add(bp)
     assert len(seen_directives) == 8
 

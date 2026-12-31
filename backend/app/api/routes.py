@@ -1114,8 +1114,9 @@ async def stream_conversation(
         effective_fast_chat = False
         sys_prompt = (
             sys_prompt
-            + "\n\nPERFORMANCE MODE — ULTRA: Deliver your absolute strongest, deepest, most rigorously verified work. "
-            "Think through invariants, edge cases, security, and exact trade-offs before presenting the final answer."
+            + "\n\nPERFORMANCE MODE — ULTRA: Deliver your strongest, sharpest, most thoroughly verified answer. "
+            "Check edge cases, security, and invariants internally, then reply concisely with only what is needed "
+            "— zero filler, zero facial reactions or stage directions."
         )
 
     # Adaptive squad sizing: FRIDAY decides how many specialist models to use (up to ALL 8
