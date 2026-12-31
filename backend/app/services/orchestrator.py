@@ -84,11 +84,9 @@ def select_leader_candidates(
     unhealthy = [r for r in ranked if r.heuristic_score <= 0]
 
     def _leader_key(r: RankedModel) -> tuple[Any, ...]:
-        low = r.id.lower()
         pinned = 1 if (ov and (r.provider, r.id) == ov) else 0
-        deep_tier = 1 if any(t in low for t in ("-ultra", "-super", "-pro", "-reasoning")) else 0
-        params = _model_param_billions(low)
-        return (-pinned, -deep_tier, -params, -r.heuristic_score, r.provider, r.id)
+        params = _model_param_billions(r.id.lower())
+        return (-pinned, -r.heuristic_score, -params, r.provider, r.id)
 
     healthy.sort(key=_leader_key)
     return healthy + unhealthy
