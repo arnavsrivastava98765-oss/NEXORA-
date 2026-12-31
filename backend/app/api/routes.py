@@ -460,6 +460,62 @@ def _get_provider_overrides(db: Session) -> dict[str, str]:
     }
 
 
+@router.get("/providers/diagnostics")
+def providers_diagnostics(settings: Settings = Depends(get_settings)) -> dict[str, Any]:
+    """Read-only boolean presence check for known provider env vars (zero values ever returned)."""
+    import os
+
+    allowlist = (
+        "NVIDIA_API_KEY",
+        "GEMINI_API_KEY",
+        "GROQ_API_KEY",
+        "GROK_API_KEY",
+        "XAI_API_KEY",
+        "OPENAI_API_KEY",
+        "OPEN_AI_API_KEY",
+        "OPENAI_KEY",
+        "GROQ_KEY",
+        "GROK_KEY",
+        "XAI_KEY",
+        "ANTHROPIC_API_KEY",
+        "OPENROUTER_API_KEY",
+        "CUSTOM_OPENAI_API_KEY",
+        "CUSTOM_OPENAI_BASE_URL",
+        "CUSTOM_OPENAI_NAME",
+        "CLOUDFLARE_API_TOKEN",
+        "CLOUDFLARE_ACCOUNT_ID",
+        "BRAVE_SEARCH_API_KEY",
+        "SEARXNG_BASE_URL",
+        "E2B_API_KEY",
+        "NEXORA_KEY_SECRET",
+    )
+    present = {name: bool(os.environ.get(name, "").strip()) for name in allowlist}
+    return {
+        "commit": (os.environ.get("VERCEL_GIT_COMMIT_SHA", "")[:7] or "local"),
+        "vercel_env": os.environ.get("VERCEL_ENV", "local"),
+        "is_vercel": settings.is_vercel,
+        "has_database_url": bool(
+            os.environ.get("POSTGRES_URL")
+            or os.environ.get("DATABASE_URL")
+            or settings.nexora_database_url
+        ),
+        "env_present": {k: v for k, v in present.items() if v},
+        "env_missing_core": [
+            k
+            for k in (
+                "NVIDIA_API_KEY",
+                "GEMINI_API_KEY",
+                "GROQ_API_KEY",
+                "XAI_API_KEY",
+                "OPENAI_API_KEY",
+                "CUSTOM_OPENAI_API_KEY",
+                "CUSTOM_OPENAI_BASE_URL",
+            )
+            if not present.get(k)
+        ],
+    }
+
+
 @router.get("/providers/config")
 def get_provider_config(
     settings: Settings = Depends(get_settings),
