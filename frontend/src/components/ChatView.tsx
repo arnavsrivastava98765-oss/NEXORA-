@@ -298,7 +298,7 @@ export function ChatView({
           type="button"
           onClick={() => fileRef.current?.click()}
           aria-label="Attach text file"
-          className="focus-ring p-2 rounded-full text-[var(--ink-muted)] hover:text-white hover:bg-[rgba(255,255,255,0.06)] transition"
+          className="focus-ring p-2 rounded-full text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:bg-[rgba(20,22,27,0.06)] transition"
         >
           <Paperclip className="w-4 h-4" />
         </button>
@@ -308,8 +308,8 @@ export function ChatView({
           aria-label={listening ? 'Stop voice dictation' : 'Start manual voice dictation'}
           className={`focus-ring p-2 rounded-full transition ${
             listening
-              ? 'bg-[rgba(248,113,113,0.18)] text-[var(--status-err)]'
-              : 'text-[var(--ink-muted)] hover:text-white hover:bg-[rgba(255,255,255,0.06)]'
+              ? 'bg-[rgba(190,18,60,0.12)] text-[var(--status-err)]'
+              : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:bg-[rgba(20,22,27,0.06)]'
           }`}
         >
           {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
@@ -354,9 +354,9 @@ export function ChatView({
 
   return (
     <div className="relative flex h-full min-h-0">
-      {/* Slide-out History Drawer (keeps stage wide & clean!) */}
+      {/* Slide-out History Drawer — soft frosted light stone panel */}
       {showHistory && (
-        <aside className="absolute md:relative inset-y-0 left-0 z-20 w-72 shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-rail)] flex flex-col">
+        <aside className="absolute md:relative inset-y-0 left-0 z-20 w-72 shrink-0 border-r border-[var(--border-subtle)] bg-[rgba(248,247,244,0.96)] backdrop-blur-md flex flex-col">
           <div className="p-3 border-b border-[var(--border-subtle)] flex items-center gap-2">
             <div className="relative flex-1">
               <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--ink-muted)]" />
@@ -373,7 +373,7 @@ export function ChatView({
               type="button"
               onClick={() => setShowHistory(false)}
               aria-label="Close history"
-              className="focus-ring p-1.5 rounded-lg text-[var(--ink-muted)] hover:text-white"
+              className="focus-ring p-1.5 rounded-lg text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
             >
               <X className="w-4 h-4" />
             </button>
@@ -390,7 +390,9 @@ export function ChatView({
                     key={c.id}
                     onClick={() => openConv(c.id)}
                     className={`group flex items-center gap-2.5 rounded-lg px-2.5 py-2 cursor-pointer transition ${
-                      isAct ? 'bg-[rgba(255,255,255,0.07)] text-white' : 'hover:bg-[rgba(255,255,255,0.035)] text-[var(--ink-secondary)]'
+                      isAct
+                        ? 'bg-[rgba(20,22,27,0.08)] text-[var(--ink-primary)]'
+                        : 'hover:bg-[rgba(20,22,27,0.045)] text-[var(--ink-secondary)]'
                     }`}
                   >
                     <JellyOrb hue={p?.tint_hue ?? 278} size={18} showFace={false} />
@@ -448,7 +450,7 @@ export function ChatView({
               aria-label="Routing filter"
               value={routingMode}
               onChange={(e) => onChangeRoutingMode(e.target.value as RoutingMode)}
-              className="focus-ring btn-quiet hidden sm:inline-block px-3 py-1.5 text-xs bg-[var(--bg-canvas)]"
+              className="focus-ring btn-quiet hidden sm:inline-block px-3 py-1.5 text-xs"
             >
               <option value="all">All models</option>
               <option value="free_only">Free &amp; local</option>
@@ -460,17 +462,17 @@ export function ChatView({
               onClick={() => setShowModelPicker((v) => !v)}
               className="focus-ring btn-quiet inline-flex items-center gap-2 px-2.5 sm:px-3 py-1.5 text-xs text-[var(--ink-primary)] whitespace-nowrap shrink-0"
             >
-              <JellyOrb hue={hueFromSeed(active?.model || 'auto')} size={18} shape="mochi" showFace={false} />
+              <JellyOrb hue={active?.provider === 'auto' ? 328 : hueFromSeed(active?.model || 'auto')} size={18} shape="mochi" showFace={false} />
               <span className="tabular-nums sm:hidden">{rankedModels.length > 0 ? rankedModels.length : 'Models'}</span>
               <span className="tabular-nums hidden sm:inline">{rankedModels.length > 0 ? `${rankedModels.length} models` : 'Connect model'}</span>
             </button>
 
-            {/* Floating origin-aware Cute Living Jelly Model Popover (never shifts hero!) */}
+            {/* Floating frosted-porcelain Cute Living Jelly Model Popover (never shifts hero!) */}
             {showModelPicker && (
               <div
                 role="dialog"
                 aria-label="Model selector"
-                className="popover-in absolute right-0 top-[calc(100%+10px)] z-40 w-[min(700px,calc(100vw-4.5rem))] rounded-2xl border border-[var(--border-strong)] bg-[rgba(19,19,22,0.96)] backdrop-blur-xl shadow-[0_24px_64px_rgba(0,0,0,0.68)] p-4 sm:p-5"
+                className="popover-in absolute right-0 top-[calc(100%+10px)] z-40 w-[min(700px,calc(100vw-4.5rem))] rounded-2xl border border-[var(--border-strong)] bg-[rgba(255,255,255,0.95)] backdrop-blur-xl shadow-[0_24px_60px_rgba(20,22,27,0.18)] p-4 sm:p-5"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2.5 mb-4">
                   <div className="text-xs text-[var(--ink-secondary)]">
@@ -481,7 +483,7 @@ export function ChatView({
                       aria-label="Mobile routing filter"
                       value={routingMode}
                       onChange={(e) => onChangeRoutingMode(e.target.value as RoutingMode)}
-                      className="focus-ring btn-quiet sm:hidden px-2.5 py-1 text-[11px] bg-[var(--bg-canvas)]"
+                      className="focus-ring btn-quiet sm:hidden px-2.5 py-1 text-[11px]"
                     >
                       <option value="all">All models</option>
                       <option value="free_only">Free &amp; local</option>
@@ -498,7 +500,7 @@ export function ChatView({
                       type="button"
                       onClick={() => setShowModelPicker(false)}
                       aria-label="Close model picker"
-                      className="focus-ring p-1 text-[var(--ink-muted)] hover:text-white"
+                      className="focus-ring p-1 text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -526,19 +528,19 @@ export function ChatView({
                             }}
                             className={`focus-ring jelly-seat ${!active || active.provider === 'auto' ? 'jelly-seat-active' : ''}`}
                           >
-                            <JellyOrb hue={222} size={36} shape="crown" mood={!active || active.provider === 'auto' ? 'happy' : 'idle'} />
+                            <JellyOrb hue={328} size={42} shape="crown" mood={!active || active.provider === 'auto' ? 'ready' : 'idle'} />
                             <span className="text-[11px] font-medium">Auto</span>
                             {(!active || active.provider === 'auto') && (
                               <span
-                                className="h-[2px] w-5 rounded-full"
-                                style={{ background: 'oklch(0.76 0.16 222)' }}
+                                className="h-[2.5px] w-6 rounded-full"
+                                style={{ background: 'oklch(0.66 0.22 328)' }}
                                 aria-hidden="true"
                               />
                             )}
                           </button>
                           {rankedModels.slice(0, 18).map((m, idx) => {
                             const selected = active?.provider === m.provider && active?.model === m.id;
-                            const mHue = hueFromSeed(`${m.provider}:${m.id}`);
+                            const mHue = Math.round(((idx + 1) * 137.508 + 328) % 360);
                             return (
                               <button
                                 key={`${m.provider}:${m.id}`}
@@ -552,10 +554,10 @@ export function ChatView({
                               >
                                 <JellyOrb
                                   hue={mHue}
-                                  size={34}
+                                  size={40}
                                   shape={shapes[(idx + 1) % shapes.length]}
                                   variant={idx % 2 === 0 ? 'a' : 'b'}
-                                  mood={selected ? 'happy' : 'idle'}
+                                  mood={selected ? 'ready' : 'idle'}
                                   delay={-(idx * 0.45)}
                                 />
                                 <span className={`text-[11px] max-w-[92px] truncate ${selected ? 'font-medium text-[var(--ink-primary)]' : ''}`}>
@@ -583,32 +585,54 @@ export function ChatView({
 
         {/* Stage / Thread */}
         {isEmpty ? (
-          <div className="flex-1 overflow-y-auto px-4 sm:px-6 flex flex-col items-center justify-center">
+          <div className="hero-shade flex-1 overflow-y-auto px-4 sm:px-6 flex flex-col items-center justify-center">
             <div className="w-full max-w-3xl flex flex-col items-center text-center py-4 sm:py-8">
-              {/* Sleek liquid-titanium orbital WebGL FRIDAY sculpture — sharp contrast vs cute jelly crew */}
-              <div className="-my-3 sm:my-0 scale-[0.78] sm:scale-100 origin-center sm:mb-4">
+              {/* Movie-accurate molten-gold holographic FRIDAY sphere slowly revolving above chat */}
+              <div className="-my-4 sm:my-0 scale-[0.76] sm:scale-100 origin-center sm:mb-2">
                 <FridayAvatar
-                  size={208}
+                  size={256}
                   state={streaming ? 'streaming' : errorMsg ? 'alert' : 'idle'}
-                  label="FRIDAY hero AI commander"
+                  statusLabel={errorMsg ? 'Active alert' : streaming ? 'Responding' : 'Standby'}
+                  label="FRIDAY molten-gold neural hologram"
                 />
               </div>
 
-              <h1 className="font-display text-[34px] sm:text-[48px] font-semibold leading-[1.06] tracking-[-0.032em] text-[var(--ink-primary)] mb-2 text-balance">
-                Ready when you are, Sir.
+              {/* Minimal live state indicator tucked quietly beneath the sphere */}
+              <div className="inline-flex items-center gap-2 text-[10.5px] font-medium tracking-[0.2em] uppercase text-[var(--ink-muted)] mt-2 mb-1.5">
+                <span
+                  aria-hidden="true"
+                  className="w-1.5 h-1.5 rounded-full friday-dot"
+                  style={{ background: errorMsg ? 'var(--status-err)' : streaming ? '#f59e0b' : '#d97706' }}
+                />
+                <span>{errorMsg ? 'Alert' : streaming ? 'Responding' : 'Standby'}</span>
+              </div>
+
+              <h1 className="font-display text-[32px] sm:text-[46px] font-semibold leading-[1.06] tracking-[-0.032em] text-[var(--ink-primary)] mb-2 text-balance">
+                Hi, I&apos;m FRIDAY.
               </h1>
-              <p className="text-[13.5px] sm:text-[14.5px] text-[var(--ink-secondary)] max-w-md mb-6 sm:mb-8">
+              <p className="text-[13.5px] sm:text-[14.5px] text-[var(--ink-secondary)] max-w-md mb-6 sm:mb-7">
                 {activePersonality?.tagline ?? 'Poised, sharp, playful, and charming by default.'}
               </p>
 
-              {/* Floating tactile command bar */}
-              <div className="w-full mb-7 sm:mb-9">{composerEl}</div>
+              {/* Floating pure-white tactile command bar */}
+              <div className="w-full mb-7 sm:mb-8">{composerEl}</div>
 
-              {/* Open-air living Jelly Companion mood shelf (4x2 grid on mobile, single row on desktop) */}
-              <div className="relative w-full max-w-2xl" role="group" aria-label="Personality modes">
-                <div className="grid grid-cols-4 sm:flex sm:flex-wrap items-end justify-center gap-x-1 sm:gap-x-3 gap-y-2.5 sm:gap-y-3 pb-2.5">
+              {/* Open-air collectible 3D gummy Jelly Companion mood shelf */}
+              <div className="relative w-full max-w-3xl" role="group" aria-label="Personality modes">
+                <div className="grid grid-cols-4 sm:flex sm:flex-wrap items-end justify-center gap-x-1 sm:gap-x-3.5 gap-y-2.5 sm:gap-y-3 pb-2.5">
                   {personalities.map((p, idx) => {
                     const shapes: JellyShape[] = ['crown', 'pebble', 'ears', 'sprout', 'mochi', 'cat', 'drop', 'halo'];
+                    const candyHues: Record<string, number> = {
+                      signature: 328,
+                      professional: 222,
+                      executive: 50,
+                      genius: 172,
+                      focus: 140,
+                      playful: 28,
+                      sassy: 10,
+                      flirty: 348,
+                    };
+                    const pHue = candyHues[p.id] ?? p.tint_hue;
                     const isSel = activePersonalityId === p.id;
                     return (
                       <button
@@ -619,20 +643,20 @@ export function ChatView({
                         className={`focus-ring jelly-seat ${isSel ? 'jelly-seat-active' : ''}`}
                       >
                         <JellyOrb
-                          hue={p.tint_hue}
-                          size={isSel ? 50 : 42}
+                          hue={pHue}
+                          size={isSel ? 58 : 48}
                           shape={shapes[idx % shapes.length]}
                           variant={idx % 2 === 0 ? 'a' : 'b'}
-                          mood={isSel ? 'happy' : 'idle'}
-                          delay={-(idx * 0.6)}
+                          mood={isSel ? 'ready' : 'idle'}
+                          delay={-(idx * 0.55)}
                         />
                         <span className={`text-[11px] sm:text-[11.5px] transition-colors ${isSel ? 'font-semibold text-[var(--ink-primary)]' : 'text-[var(--ink-muted)]'}`}>
                           {p.id === 'signature' ? 'Signature' : p.label}
                         </span>
                         <span
-                          className="h-[2px] w-5 rounded-full transition-opacity duration-200"
+                          className="h-[2.5px] w-6 rounded-full transition-opacity duration-200"
                           style={{
-                            background: `oklch(0.76 0.16 ${p.tint_hue})`,
+                            background: `oklch(0.68 0.22 ${pHue})`,
                             opacity: isSel ? 1 : 0,
                           }}
                           aria-hidden="true"
@@ -644,7 +668,9 @@ export function ChatView({
                 <div
                   className="jelly-shelf-line"
                   style={{
-                    background: `linear-gradient(90deg, transparent 0%, oklch(0.68 0.14 ${activePersonality?.tint_hue ?? 278} / 0.28) 50%, transparent 100%)`,
+                    background: `linear-gradient(90deg, transparent 0%, oklch(0.66 0.20 ${
+                      ({ signature: 328, professional: 222, executive: 50, genius: 172, focus: 140, playful: 28, sassy: 10, flirty: 348 } as Record<string, number>)[activePersonality?.id || 'signature'] ?? 328
+                    } / 0.42) 50%, transparent 100%)`,
                   }}
                   aria-hidden="true"
                 />
@@ -654,7 +680,7 @@ export function ChatView({
                 <button
                   type="button"
                   onClick={onOpenSettings}
-                  className="focus-ring mt-6 text-xs text-[var(--ink-muted)] hover:text-[var(--ink-primary)] transition-colors underline underline-offset-4 decoration-[rgba(242,241,238,0.22)]"
+                  className="focus-ring mt-6 text-xs text-[var(--ink-muted)] hover:text-[var(--ink-primary)] transition-colors underline underline-offset-4 decoration-[rgba(20,22,27,0.28)]"
                 >
                   Connect a model in Settings to start chatting
                 </button>
@@ -697,10 +723,10 @@ export function ChatView({
                         <MarkdownView content={streamDraft} />
                       ) : (
                         <div className="flex items-center gap-2.5 py-0.5">
-                          <div className="inline-flex items-center gap-1" aria-hidden="true">
-                            <JellyOrb hue={24} size={22} shape="ears" mood="thinking" delay={0} />
-                            <JellyOrb hue={168} size={22} shape="sprout" mood="thinking" delay={-0.25} />
-                            <JellyOrb hue={222} size={22} shape="halo" mood="thinking" delay={-0.5} />
+                          <div className="inline-flex items-center gap-1.5" aria-hidden="true">
+                            <JellyOrb hue={28} size={30} shape="ears" prop="lens" mood="thinking" delay={0} />
+                            <JellyOrb hue={172} size={30} shape="sprout" prop="specs" mood="thinking" delay={-0.25} />
+                            <JellyOrb hue={328} size={30} shape="halo" prop="shield" mood="thinking" delay={-0.5} />
                           </div>
                           <span className="text-sm text-[var(--ink-secondary)]">
                             {streamPhase || 'Thinking...'}
@@ -714,7 +740,7 @@ export function ChatView({
               </div>
             </div>
 
-            <footer className="shrink-0 px-5 py-4 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
+            <footer className="shrink-0 px-5 py-4 border-t border-[var(--border-subtle)] bg-[rgba(244,243,239,0.88)] backdrop-blur-md">
               {composerEl}
             </footer>
           </>
@@ -764,7 +790,7 @@ export function ChatView({
                   Connect
                 </button>
               )}
-              <button type="button" onClick={() => setErrorMsg(null)} aria-label="Dismiss error" className="text-[var(--ink-muted)] hover:text-white">
+              <button type="button" onClick={() => setErrorMsg(null)} aria-label="Dismiss error" className="text-[var(--ink-muted)] hover:text-[var(--ink-primary)]">
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>

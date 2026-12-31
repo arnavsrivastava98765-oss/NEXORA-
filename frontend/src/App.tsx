@@ -164,11 +164,11 @@ export default function App() {
   }
 
   return (
-    <div className="h-full flex bg-[var(--bg-canvas)] text-[var(--ink-primary)] overflow-hidden">
-      {/* Quiet Obsidian Navigation Rail (Linear-grade restraint) */}
+    <div className="h-full flex stage-backdrop text-[var(--ink-primary)] overflow-hidden">
+      {/* Sculpted Dark Graphite Navigation Rail — intentional white + dark studio contrast */}
       <nav
         aria-label="Primary navigation"
-        className="w-14 sm:w-[196px] shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-rail)] flex flex-col justify-between py-4 px-2 sm:px-3"
+        className="w-14 sm:w-[196px] shrink-0 border-r border-[var(--bg-rail-border)] bg-[var(--bg-rail)] text-[var(--ink-on-dark)] flex flex-col justify-between py-4 px-2 sm:px-3"
       >
         <div className="space-y-6">
           <button
@@ -178,7 +178,7 @@ export default function App() {
             className="focus-ring w-full flex items-center justify-center sm:justify-start gap-2.5 px-1 sm:px-2 py-1"
           >
             <FridayAvatar size={26} state="idle" label="NEXORA FRIDAY logo" />
-            <span className="hidden sm:inline font-display font-semibold text-[15px] tracking-tight text-[var(--ink-primary)]">
+            <span className="hidden sm:inline font-display font-semibold text-[15px] tracking-tight text-[#f8f7f4]">
               NEXORA
             </span>
           </button>
@@ -195,18 +195,18 @@ export default function App() {
                 aria-label={item.label}
                 aria-current={active ? 'page' : undefined}
                 className={`focus-ring relative w-full flex items-center justify-center sm:justify-start gap-2.5 rounded-lg px-2 sm:px-2.5 py-2 text-[13px] transition-colors ${
-                  active ? 'text-[var(--ink-primary)] font-medium' : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                  active ? 'text-[#f8f7f4] font-medium' : 'text-[var(--ink-on-dark-muted)] hover:text-[#f8f7f4]'
                 }`}
               >
                 {active && (
                   <motion.span
                     layoutId="nav-active-pill"
                     transition={{ type: 'spring', stiffness: 460, damping: 36 }}
-                    className="absolute inset-0 rounded-lg bg-[rgba(242,241,238,0.08)]"
+                    className="absolute inset-0 rounded-lg bg-[var(--bg-rail-active)]"
                     aria-hidden="true"
                   />
                 )}
-                <Icon className={`relative z-10 w-4 h-4 shrink-0 ${active ? 'text-[var(--ink-primary)]' : 'text-[var(--ink-muted)]'}`} />
+                <Icon className={`relative z-10 w-4 h-4 shrink-0 ${active ? 'text-[#f8f7f4]' : 'text-[var(--ink-on-dark-muted)]'}`} />
                 <span className="relative z-10 hidden sm:inline">{item.label}</span>
               </button>
               );
@@ -214,10 +214,10 @@ export default function App() {
           </div>
         </div>
 
-        <div className="px-1 sm:px-2 pt-3 border-t border-[var(--border-subtle)] flex items-center justify-center sm:justify-start gap-2 text-[11px] text-[var(--ink-muted)]">
+        <div className="px-1 sm:px-2 pt-3 border-t border-[var(--bg-rail-border)] flex items-center justify-center sm:justify-start gap-2 text-[11px] text-[var(--ink-on-dark-muted)]">
           <span
             className="w-1.5 h-1.5 rounded-full shrink-0"
-            style={{ background: bootError ? 'var(--status-err)' : 'var(--status-ok)' }}
+            style={{ background: bootError ? '#fb7185' : '#4ade80' }}
             title={bootError ? 'Backend offline' : 'Loopback backend online'}
           />
           <span className="hidden sm:inline truncate">
@@ -236,7 +236,7 @@ export default function App() {
         {oauthMsg && (
           <div className="border-b border-[var(--border-subtle)] bg-[var(--accent-soft)] px-5 py-2 text-xs flex items-center justify-between gap-3">
             <span>{oauthMsg}</span>
-            <button type="button" onClick={() => setOauthMsg(null)} className="text-[var(--ink-secondary)] hover:text-white">
+            <button type="button" onClick={() => setOauthMsg(null)} className="text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]">
               Dismiss
             </button>
           </div>

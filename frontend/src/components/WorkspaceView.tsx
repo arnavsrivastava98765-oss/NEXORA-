@@ -110,7 +110,7 @@ export function WorkspaceView({ activeProject, onProjectChanged }: WorkspaceView
 
   return (
     <div className="flex h-full min-h-0">
-      <aside className="w-64 shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-rail)] flex flex-col min-h-0">
+      <aside className="w-64 shrink-0 border-r border-[var(--border-subtle)] bg-[rgba(248,247,244,0.92)] flex flex-col min-h-0">
         <div className="p-3 border-b border-[var(--border-subtle)] space-y-2">
           <div className="text-xs font-medium text-[var(--ink-secondary)]">Workspace</div>
           {projects.length > 0 && (
@@ -167,14 +167,14 @@ export function WorkspaceView({ activeProject, onProjectChanged }: WorkspaceView
             <div className="mb-2 pb-2 border-b border-[var(--border-subtle)]">
               <div className="flex justify-between px-1.5 mb-1 text-[11px] text-[var(--accent)]">
                 <span>{searchHits.length} hits</span>
-                <button type="button" onClick={() => setSearchHits([])} className="text-[var(--ink-muted)] hover:text-white">clear</button>
+                <button type="button" onClick={() => setSearchHits([])} className="text-[var(--ink-muted)] hover:text-[var(--ink-primary)]">clear</button>
               </div>
               {searchHits.map((h, i) => (
                 <button
                   key={`${h.path}:${h.line}:${i}`}
                   type="button"
                   onClick={() => openFile(h.path)}
-                  className="focus-ring w-full text-left rounded-md px-2 py-1 hover:bg-[rgba(255,255,255,0.04)]"
+                  className="focus-ring w-full text-left rounded-md px-2 py-1 hover:bg-[rgba(20,22,27,0.05)]"
                 >
                   <div className="font-mono text-[10.5px] truncate">{h.path}:{h.line}</div>
                   <div className="truncate text-[10px] text-[var(--ink-muted)]">{h.preview}</div>
@@ -197,10 +197,10 @@ export function WorkspaceView({ activeProject, onProjectChanged }: WorkspaceView
                 style={{ paddingLeft: `${8 + entry.depth * 12}px` }}
                 className={`focus-ring w-full flex items-center gap-1.5 rounded-md py-1 pr-2 text-left transition ${
                   activeTabPath === entry.path
-                    ? 'bg-[rgba(255,255,255,0.08)] text-white'
+                    ? 'bg-[rgba(20,22,27,0.09)] text-[var(--ink-primary)] font-medium'
                     : entry.type === 'dir'
                       ? 'text-[var(--ink-secondary)] cursor-default'
-                      : 'text-[var(--ink-secondary)] hover:bg-[rgba(255,255,255,0.04)] hover:text-white'
+                      : 'text-[var(--ink-secondary)] hover:bg-[rgba(20,22,27,0.045)] hover:text-[var(--ink-primary)]'
                 }`}
               >
                 {entry.type === 'dir' ? (
@@ -229,14 +229,14 @@ export function WorkspaceView({ activeProject, onProjectChanged }: WorkspaceView
       </aside>
 
       <div className="flex-1 flex flex-col min-w-0 min-h-0">
-        <div className="h-11 shrink-0 flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-rail)] px-2">
+        <div className="h-11 shrink-0 flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[rgba(255,255,255,0.72)] px-2">
           <div className="flex items-center gap-1 overflow-x-auto min-w-0">
             {tabs.map((t) => (
               <div
                 key={t.path}
                 onClick={() => setActiveTabPath(t.path)}
                 className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs cursor-pointer ${
-                  t.path === activeTabPath ? 'bg-[var(--bg-elevated)] text-white' : 'text-[var(--ink-muted)] hover:text-white'
+                  t.path === activeTabPath ? 'bg-[#15171c] text-[#f4f3ef]' : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
                 }`}
               >
                 <span className="truncate max-w-40 font-mono">
@@ -304,7 +304,7 @@ export function WorkspaceView({ activeProject, onProjectChanged }: WorkspaceView
 
           {showPreview && canStaticPreview && (
             <div className="w-1/2 border-l border-[var(--border-subtle)] flex flex-col bg-white">
-              <div className="px-3 py-1.5 bg-[var(--bg-rail)] border-b border-[var(--border-subtle)] text-[11px] text-[var(--status-warn)]">
+              <div className="px-3 py-1.5 bg-[var(--bg-elevated)] border-b border-[var(--border-subtle)] text-[11px] text-[var(--status-warn)]">
                 Inert sandboxed HTML preview (no same-origin access)
               </div>
               <iframe title="Sandboxed static HTML preview" sandbox="allow-scripts" srcDoc={activeContent} className="flex-1 w-full border-0" />
@@ -313,7 +313,7 @@ export function WorkspaceView({ activeProject, onProjectChanged }: WorkspaceView
         </div>
 
         {activeTab && revisions.length > 0 && (
-          <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-rail)] px-3 py-1.5 flex items-center gap-3 overflow-x-auto text-[11px] font-mono text-[var(--ink-muted)]">
+          <div className="border-t border-[var(--border-subtle)] bg-[rgba(255,255,255,0.78)] px-3 py-1.5 flex items-center gap-3 overflow-x-auto text-[11px] font-mono text-[var(--ink-muted)]">
             <span className="inline-flex items-center gap-1 text-[var(--ink-secondary)] shrink-0">
               <History className="w-3 h-3" /> History:
             </span>

@@ -138,7 +138,7 @@ export function MediaView() {
                 key={k}
                 type="button"
                 onClick={() => setKind(k)}
-                className={`focus-ring btn-quiet px-3.5 py-1.5 text-xs ${kind === k ? 'bg-[rgba(255,255,255,0.08)] text-white border-[var(--border-strong)]' : ''}`}
+                className={`focus-ring btn-quiet px-3.5 py-1.5 text-xs ${kind === k ? 'bg-[rgba(20,22,27,0.09)] text-[var(--ink-primary)] border-[var(--border-strong)] font-medium' : ''}`}
               >
                 {k === 'image' ? 'Image' : 'Video'}
               </button>
@@ -351,10 +351,11 @@ export function SettingsView({
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <JellyOrb
-                    hue={p.id === 'nvidia' ? 142 : p.id === 'ollama' ? 192 : 262}
-                    size={42}
+                    hue={p.id === 'nvidia' ? 138 : p.id === 'ollama' ? 186 : 328}
+                    size={46}
                     shape={p.id === 'nvidia' ? 'crown' : p.id === 'ollama' ? 'sprout' : 'ears'}
-                    mood={p.verification_status === 'reachable' || p.configured ? 'happy' : 'idle'}
+                    prop={p.id === 'nvidia' ? 'check' : p.id === 'ollama' ? 'specs' : 'headphones'}
+                    mood={p.verification_status === 'reachable' || p.configured ? 'ready' : 'idle'}
                   />
                   <div>
                     <div className="text-sm font-medium">
@@ -497,7 +498,7 @@ export function SettingsView({
           <button
             type="button"
             onClick={() => setShowMoreProviders((v) => !v)}
-            className="focus-ring w-full flex items-center justify-between text-sm font-medium text-[var(--ink-secondary)] hover:text-white"
+            className="focus-ring w-full flex items-center justify-between text-sm font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
           >
             <span>More providers (Groq, Gemini, Cloudflare, OpenAI, Anthropic, Custom URL)</span>
             <span className="text-xs text-[var(--ink-muted)]">{showMoreProviders ? 'Hide' : 'Show'}</span>

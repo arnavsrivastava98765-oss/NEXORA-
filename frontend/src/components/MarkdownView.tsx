@@ -45,7 +45,7 @@ export function MarkdownView({ content }: MarkdownViewProps) {
         type="button"
         onClick={handleCopy}
         aria-label="Copy message text"
-        className="focus-ring opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity absolute -top-2 -right-2 inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-[11px] text-[var(--ink-secondary)] hover:text-white"
+        className="focus-ring opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity absolute -top-2 -right-2 inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] shadow-sm"
       >
         {copied ? <Check className="w-3 h-3 text-[var(--status-ok)]" /> : <Copy className="w-3 h-3" />}
         {copied ? 'Copied' : 'Copy'}

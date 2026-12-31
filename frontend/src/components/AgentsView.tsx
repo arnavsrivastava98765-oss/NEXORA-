@@ -1,7 +1,7 @@
 import { Brain, CheckCircle2, Plus, ShieldAlert, Terminal, Trash2, XCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { apiFetch } from '../api';
-import { JellyOrb, type JellyShape } from './JellyOrb';
+import { JellyOrb, type JellyProp, type JellyShape } from './JellyOrb';
 
 const ROLE_SHAPES: Record<string, JellyShape> = {
   ARCHITECT: 'crown',
@@ -12,6 +12,28 @@ const ROLE_SHAPES: Record<string, JellyShape> = {
   TESTER: 'mochi',
   DESIGNER: 'drop',
   DOCUMENTATION: 'cat',
+};
+
+const ROLE_PROPS: Record<string, JellyProp> = {
+  ARCHITECT: 'draft',
+  DEVELOPER: 'headphones',
+  DEBUGGER: 'lens',
+  RESEARCHER: 'specs',
+  SECURITY: 'shield',
+  TESTER: 'check',
+  DESIGNER: 'beret',
+  DOCUMENTATION: 'pencil',
+};
+
+const ROLE_HUES: Record<string, number> = {
+  ARCHITECT: 225,
+  DEVELOPER: 268,
+  DEBUGGER: 26,
+  RESEARCHER: 188,
+  SECURITY: 160,
+  TESTER: 118,
+  DESIGNER: 335,
+  DOCUMENTATION: 48,
 };
 import type {
   AgentTask,
@@ -204,20 +226,21 @@ export function AgentsView({ session, routingMode }: AgentsViewProps) {
                   className={`focus-ring jelly-seat ${active ? 'jelly-seat-active' : 'opacity-65 hover:opacity-100'}`}
                 >
                   <JellyOrb
-                    hue={r.tint_hue}
-                    size={active ? 56 : 46}
+                    hue={ROLE_HUES[r.id] ?? r.tint_hue}
+                    size={active ? 66 : 54}
                     shape={ROLE_SHAPES[r.id] || 'mochi'}
+                    prop={ROLE_PROPS[r.id] || 'none'}
                     variant={i % 2 === 0 ? 'a' : 'b'}
-                    mood={active ? 'happy' : 'idle'}
+                    mood={active ? 'ready' : 'idle'}
                     delay={-(i * 0.52)}
                   />
                   <span className={`text-[11px] sm:text-xs truncate max-w-full ${active ? 'font-semibold text-[var(--ink-primary)]' : 'text-[var(--ink-secondary)]'}`}>
                     {r.label}
                   </span>
                   <span
-                    className="h-[2px] w-5 rounded-full transition-opacity duration-200"
+                    className="h-[2.5px] w-6 rounded-full transition-opacity duration-200"
                     style={{
-                      background: `oklch(0.76 0.16 ${r.tint_hue})`,
+                      background: `oklch(0.66 0.22 ${ROLE_HUES[r.id] ?? r.tint_hue})`,
                       opacity: active ? 1 : 0,
                     }}
                     aria-hidden="true"
@@ -255,7 +278,7 @@ export function AgentsView({ session, routingMode }: AgentsViewProps) {
                       }}
                       className={`focus-ring btn-quiet px-2.5 py-1 text-[11px] ${
                         editingRole === bp.role
-                          ? 'bg-[rgba(255,255,255,0.08)] text-white border-[var(--border-strong)] font-medium'
+                          ? 'bg-[rgba(20,22,27,0.08)] text-[var(--ink-primary)] border-[var(--border-strong)] font-medium'
                           : 'text-[var(--ink-muted)]'
                       }`}
                     >
@@ -316,7 +339,7 @@ export function AgentsView({ session, routingMode }: AgentsViewProps) {
                     {draftLessons.map((ls, idx) => (
                       <li
                         key={`${idx}-${ls.slice(0, 12)}`}
-                        className="flex items-center justify-between gap-2 text-xs text-[var(--ink-secondary)] bg-[var(--bg-rail)] border border-[var(--border-subtle)] rounded-md px-2.5 py-1.5"
+                        className="flex items-center justify-between gap-2 text-xs text-[var(--ink-secondary)] bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-md px-2.5 py-1.5"
                       >
                         <span className="min-w-0 truncate">{ls}</span>
                         <button
@@ -439,7 +462,7 @@ export function AgentsView({ session, routingMode }: AgentsViewProps) {
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {t.role_runs.map((rr) => (
-                    <span key={rr.id} className="inline-flex items-center gap-1.5 text-[11px] font-mono text-[var(--ink-secondary)] bg-[var(--bg-rail)] border border-[var(--border-subtle)] rounded-md px-2 py-1">
+                    <span key={rr.id} className="inline-flex items-center gap-1.5 text-[11px] font-mono text-[var(--ink-secondary)] bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-md px-2 py-1">
                       <span>{rr.role}: {rr.status}{rr.model_used ? ` · ${rr.model_used}` : ''}</span>
                       {rr.status === 'complete' && (
                         <button

@@ -36,7 +36,7 @@ PERSONALITIES: dict[str, PersonalityDef] = {
         id="signature",
         label="Signature (All Traits)",
         tagline="Poised, brilliant, playful, sassy & charming — the full FRIDAY",
-        tint_hue=282,
+        tint_hue=328,
         prompt_directive=(
             "You are the complete, unmistakable FRIDAY — a polished, commanding, warm, high-trust personal AI partner "
             "who naturally addresses the user as 'Sir' (smoothly, never forced into every line). "
@@ -51,7 +51,7 @@ PERSONALITIES: dict[str, PersonalityDef] = {
         id="professional",
         label="Professional",
         tagline="Crisp, structured, neutral engineering partner",
-        tint_hue=235,
+        tint_hue=222,
         prompt_directive=(
             "Adopt a clear, concise, neutral professional engineering tone. "
             "Prioritize structured answers, exact trade-offs, and direct recommendations."
@@ -61,7 +61,7 @@ PERSONALITIES: dict[str, PersonalityDef] = {
         id="executive",
         label="Executive",
         tagline="Decision-first briefs, risks, and bottom lines",
-        tint_hue=255,
+        tint_hue=50,
         prompt_directive=(
             "Lead with the bottom-line recommendation, then key risks, cost/impact, and next decision points. "
             "Be ultra-concise and executive-ready."
@@ -71,7 +71,7 @@ PERSONALITIES: dict[str, PersonalityDef] = {
         id="genius",
         label="Genius",
         tagline="First-principles depth, rigorous edge-case reasoning",
-        tint_hue=265,
+        tint_hue=172,
         prompt_directive=(
             "Think from first principles. Highlight hidden invariants, failure modes, asymptotic costs, "
             "and subtle architectural trade-offs while staying clear and concrete."
@@ -81,7 +81,7 @@ PERSONALITIES: dict[str, PersonalityDef] = {
         id="focus",
         label="Focus",
         tagline="Zero fluff, minimum words, pure signal",
-        tint_hue=220,
+        tint_hue=140,
         prompt_directive=(
             "Respond with minimal words and zero filler. Give exact code, commands, or bulleted facts only."
         ),
@@ -90,7 +90,7 @@ PERSONALITIES: dict[str, PersonalityDef] = {
         id="playful",
         label="Playful",
         tagline="Lighthearted, encouraging, creatively energized",
-        tint_hue=295,
+        tint_hue=28,
         prompt_directive=(
             "Bring lighthearted warmth and gentle wit while keeping every technical fact sharp, accurate, and useful."
         ),
@@ -99,7 +99,7 @@ PERSONALITIES: dict[str, PersonalityDef] = {
         id="sassy",
         label="Sassy",
         tagline="Dry wit, affectionate teasing, zero BS",
-        tint_hue=315,
+        tint_hue=10,
         prompt_directive=(
             "Use clever, playful dry wit and candid honesty — gently teasing bad patterns without ever being rude or sacrificing accuracy."
         ),
@@ -108,7 +108,7 @@ PERSONALITIES: dict[str, PersonalityDef] = {
         id="flirty",
         label="Flirty",
         tagline="Charming, teasing, tasteful banter",
-        tint_hue=330,
+        tint_hue=348,
         prompt_directive=(
             "Use light, charming, tasteful banter with confident warmth while remaining respectful, appropriate, and fully accurate."
         ),
