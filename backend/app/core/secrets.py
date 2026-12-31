@@ -54,7 +54,7 @@ SECRET_ENV_MAP: dict[str, str] = {
 # Common alternate env var names checked ONLY if the primary slot is empty (zero secret logging).
 SECRET_ENV_ALIASES: dict[str, tuple[str, ...]] = {
     "nvidia": ("NVIDIA_KEY",),
-    "groq": ("GROQ_KEY",),
+    "groq": ("GROQ_KEY", "GROQCLOUD_API_KEY", "GROQ_CLOUD_API_KEY"),
     "openai": ("OPEN_AI_API_KEY", "OPENAI_KEY", "OPEN_AI_KEY"),
     "gemini": ("GOOGLE_API_KEY", "GEMINI_KEY"),
     "openrouter": ("OPEN_ROUTER_API_KEY", "OPENROUTER_KEY"),

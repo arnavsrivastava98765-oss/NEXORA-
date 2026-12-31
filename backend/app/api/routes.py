@@ -473,6 +473,8 @@ def providers_diagnostics(settings: Settings = Depends(get_settings)) -> dict[st
         "GEMINI_KEY",
         "GROQ_API_KEY",
         "GROQ_KEY",
+        "GROQCLOUD_API_KEY",
+        "GROQ_CLOUD_API_KEY",
         "GROK_API_KEY",
         "GROK_KEY",
         "XAI_API_KEY",
@@ -496,6 +498,7 @@ def providers_diagnostics(settings: Settings = Depends(get_settings)) -> dict[st
         "CUSTOM_API_KEY",
         "CUSTOM_OPENAI_BASE_URL",
         "CUSTOM_OPENAI_NAME",
+        "APINEX_API_KEY",
         "CLOUDFLARE_API_TOKEN",
         "CLOUDFLARE_ACCOUNT_ID",
         "BRAVE_SEARCH_API_KEY",
@@ -504,6 +507,64 @@ def providers_diagnostics(settings: Settings = Depends(get_settings)) -> dict[st
         "NEXORA_KEY_SECRET",
     )
     present = {name: bool(os.environ.get(name, "").strip()) for name in allowlist}
+    # Safe name-only scan to catch typoed provider env names (zero values, lengths, or hashes).
+    _provider_tokens = (
+        "GROQ",
+        "GROK",
+        "SARVAM",
+        "INDUS",
+        "APINEX",
+        "OPENAI",
+        "OPEN_AI",
+        "GEMINI",
+        "GOOGLE",
+        "NVIDIA",
+        "OPENROUTER",
+        "OPEN_ROUTER",
+        "ANTHROPIC",
+        "CLAUDE",
+        "XAI",
+        "CUSTOM",
+        "CLOUDFLARE",
+    )
+    _deny_tokens = (
+        "SECRET",
+        "PASS",
+        "PWD",
+        "AUTH",
+        "COOKIE",
+        "DATABASE",
+        "POSTGRES",
+        "DB_",
+        "REDIS",
+        "VERCEL",
+        "GITHUB",
+        "AWS",
+        "NEON",
+        "NEXORA",
+        "JWT",
+        "SESSION",
+        "PRIVATE",
+        "CERT",
+        "ADMIN",
+        "WEBHOOK",
+        "SENTRY",
+        "STRIPE",
+    )
+    provider_env_names_nonempty: list[str] = []
+    provider_env_names_empty: list[str] = []
+    for raw_k, raw_v in os.environ.items():
+        ku = raw_k.upper()
+        if not re.fullmatch(r"[A-Za-z0-9_]{2,64}", raw_k):
+            continue
+        if any(d in ku for d in _deny_tokens):
+            continue
+        if not any(t in ku for t in _provider_tokens):
+            continue
+        if raw_v.strip():
+            provider_env_names_nonempty.append(raw_k)
+        else:
+            provider_env_names_empty.append(raw_k)
     return {
         "commit": (os.environ.get("VERCEL_GIT_COMMIT_SHA", "")[:7] or "local"),
         "vercel_env": os.environ.get("VERCEL_ENV", "local"),
@@ -514,6 +575,8 @@ def providers_diagnostics(settings: Settings = Depends(get_settings)) -> dict[st
             or settings.nexora_database_url
         ),
         "env_present": {k: v for k, v in present.items() if v},
+        "provider_env_name_hints": sorted(provider_env_names_nonempty),
+        "empty_provider_env_names": sorted(provider_env_names_empty),
         "env_missing_core": [
             k
             for k in (
@@ -578,34 +641,37 @@ def update_provider_config(
 
 @router.get("/providers")
 def list_providers(
+    request: Request,
     settings: Settings = Depends(get_settings),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
-    adapters = build_adapters(settings, _get_provider_overrides(db))
-    out = []
-    for ad in adapters.values():
-        st = ad.status()
-        ver = _provider_verification.get(st.id)
-        v_status = st.verification_status
-        v_err = st.last_error
-        if st.configured and ver:
-            v_status, v_err = ver
-        out.append(
-            {
-                "id": st.id,
-                "label": st.label,
-                "configured": st.configured,
-                "local": st.local,
-                "hosted_disclosure_required": st.hosted_disclosure_required,
-                "secret_source": st.secret_source,
-                "endpoint_host": st.endpoint_host,
-                "verification_status": v_status,
-                "last_error": v_err,
-                "supports_oauth_pkce": st.supports_oauth_pkce,
-                "note": st.note,
-            }
-        )
-    return out
+    user_secrets = load_user_secrets_map(db, getattr(request.state, "user_id", None), settings)
+    with use_request_secrets(user_secrets):
+        adapters = build_adapters(settings, _get_provider_overrides(db))
+        out = []
+        for ad in adapters.values():
+            st = ad.status()
+            ver = _provider_verification.get(st.id)
+            v_status = st.verification_status
+            v_err = st.last_error
+            if st.configured and ver:
+                v_status, v_err = ver
+            out.append(
+                {
+                    "id": st.id,
+                    "label": st.label,
+                    "configured": st.configured,
+                    "local": st.local,
+                    "hosted_disclosure_required": st.hosted_disclosure_required,
+                    "secret_source": st.secret_source,
+                    "endpoint_host": st.endpoint_host,
+                    "verification_status": v_status,
+                    "last_error": v_err,
+                    "supports_oauth_pkce": st.supports_oauth_pkce,
+                    "note": st.note,
+                }
+            )
+        return out
 
 
 @router.post("/providers/{provider_id}/discover")
