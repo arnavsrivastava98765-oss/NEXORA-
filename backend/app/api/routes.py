@@ -665,9 +665,18 @@ def _conv_summary(c: Conversation, db: Session) -> dict[str, Any]:
     }
 
 
+def _owner_id(request: Request) -> str:
+    return str(getattr(request.state, "owner_id", "local") or "local")
+
+
 @router.get("/conversations")
-def list_conversations(q: str = Query(default="", max_length=200), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
-    query = db.query(Conversation)
+def list_conversations(
+    request: Request,
+    q: str = Query(default="", max_length=200),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    owner = _owner_id(request)
+    query = db.query(Conversation).filter(Conversation.owner_id == owner)
     if q.strip():
         like = f"%{q.strip()}%"
         msg_ids = select(Message.conversation_id).filter(Message.content.ilike(like))
@@ -677,9 +686,14 @@ def list_conversations(q: str = Query(default="", max_length=200), db: Session =
 
 
 @router.post("/conversations", status_code=201)
-def create_conversation(body: ConversationCreate, db: Session = Depends(get_db)) -> dict[str, Any]:
+def create_conversation(
+    body: ConversationCreate,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
     personality = body.personality if body.personality in PERSONALITIES else "signature"
     conv = Conversation(
+        owner_id=_owner_id(request),
         title=body.title.strip() or "New Conversation",
         personality=personality,
         provider=body.provider,
@@ -693,8 +707,12 @@ def create_conversation(body: ConversationCreate, db: Session = Depends(get_db))
 
 
 @router.get("/conversations/{conv_id}")
-def get_conversation(conv_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
-    conv = db.query(Conversation).filter(Conversation.id == conv_id).first()
+def get_conversation(conv_id: str, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+    conv = (
+        db.query(Conversation)
+        .filter(Conversation.id == conv_id, Conversation.owner_id == _owner_id(request))
+        .first()
+    )
     if not conv:
         raise HTTPException(404, "Conversation not found.")
     data = _conv_summary(conv, db)
@@ -733,8 +751,17 @@ def get_conversation(conv_id: str, db: Session = Depends(get_db)) -> dict[str, A
 
 
 @router.patch("/conversations/{conv_id}")
-def patch_conversation(conv_id: str, body: ConversationPatch, db: Session = Depends(get_db)) -> dict[str, Any]:
-    conv = db.query(Conversation).filter(Conversation.id == conv_id).first()
+def patch_conversation(
+    conv_id: str,
+    body: ConversationPatch,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    conv = (
+        db.query(Conversation)
+        .filter(Conversation.id == conv_id, Conversation.owner_id == _owner_id(request))
+        .first()
+    )
     if not conv:
         raise HTTPException(404, "Conversation not found.")
     if body.title is not None:
@@ -753,8 +780,12 @@ def patch_conversation(conv_id: str, body: ConversationPatch, db: Session = Depe
 
 
 @router.delete("/conversations/{conv_id}")
-def delete_conversation(conv_id: str, db: Session = Depends(get_db)) -> dict[str, bool]:
-    conv = db.query(Conversation).filter(Conversation.id == conv_id).first()
+def delete_conversation(conv_id: str, request: Request, db: Session = Depends(get_db)) -> dict[str, bool]:
+    conv = (
+        db.query(Conversation)
+        .filter(Conversation.id == conv_id, Conversation.owner_id == _owner_id(request))
+        .first()
+    )
     if not conv:
         raise HTTPException(404, "Conversation not found.")
     db.delete(conv)
@@ -765,11 +796,16 @@ def delete_conversation(conv_id: str, db: Session = Depends(get_db)) -> dict[str
 @router.post("/conversations/{conv_id}/attachments", status_code=201)
 async def upload_attachment(
     conv_id: str,
+    request: Request,
     file: UploadFile = File(...),
     settings: Settings = Depends(get_settings),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    conv = db.query(Conversation).filter(Conversation.id == conv_id).first()
+    conv = (
+        db.query(Conversation)
+        .filter(Conversation.id == conv_id, Conversation.owner_id == _owner_id(request))
+        .first()
+    )
     if not conv:
         raise HTTPException(404, "Conversation not found.")
     existing_count = db.query(Attachment).filter(Attachment.conversation_id == conv_id).count()
@@ -823,7 +859,11 @@ async def stream_conversation(
     settings: Settings = Depends(get_settings),
     db: Session = Depends(get_db),
 ) -> StreamingResponse:
-    conv = db.query(Conversation).filter(Conversation.id == conv_id).first()
+    conv = (
+        db.query(Conversation)
+        .filter(Conversation.id == conv_id, Conversation.owner_id == _owner_id(request))
+        .first()
+    )
     if not conv:
         raise HTTPException(404, "Conversation not found.")
 
@@ -1808,8 +1848,14 @@ def list_sandbox_runs(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
 
 
 @router.get("/research")
-def list_research(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
-    rows = db.query(ResearchRun).order_by(ResearchRun.created_at.desc()).limit(30).all()
+def list_research(request: Request, db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    rows = (
+        db.query(ResearchRun)
+        .filter(ResearchRun.owner_id == _owner_id(request))
+        .order_by(ResearchRun.created_at.desc())
+        .limit(30)
+        .all()
+    )
     return [
         {
             "id": r.id,
@@ -1838,11 +1884,13 @@ def list_research(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
 @router.post("/research", status_code=201)
 async def create_research(
     body: ResearchCreateRequest,
+    request: Request,
     settings: Settings = Depends(get_settings),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     provider, sources, err = await run_web_research(body.query, settings)
     run = ResearchRun(
+        owner_id=_owner_id(request),
         query=body.query.strip(),
         provider=provider,
         status="unconfigured" if provider == "unconfigured" else ("error" if err else "complete"),
@@ -1888,10 +1936,15 @@ async def create_research(
 @router.get("/research/{run_id}/export")
 def export_research(
     run_id: str,
+    request: Request,
     fmt: str = Query(default="md", alias="format", pattern="^(md|pdf)$"),
     db: Session = Depends(get_db),
 ) -> Response:
-    run = db.query(ResearchRun).filter(ResearchRun.id == run_id).first()
+    run = (
+        db.query(ResearchRun)
+        .filter(ResearchRun.id == run_id, ResearchRun.owner_id == _owner_id(request))
+        .first()
+    )
     if not run:
         raise HTTPException(404, "Research run not found.")
     srcs = [
@@ -1923,8 +1976,14 @@ def export_research(
 
 
 @router.get("/media/jobs")
-def list_media_jobs(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
-    rows = db.query(MediaJob).order_by(MediaJob.created_at.desc()).limit(50).all()
+def list_media_jobs(request: Request, db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    rows = (
+        db.query(MediaJob)
+        .filter(MediaJob.owner_id == _owner_id(request))
+        .order_by(MediaJob.created_at.desc())
+        .limit(50)
+        .all()
+    )
     return [
         {
             "id": j.id,
@@ -1943,13 +2002,16 @@ def list_media_jobs(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
 @router.post("/media/jobs", status_code=201)
 def create_media_job(
     body: MediaJobRequest,
+    request: Request,
     settings: Settings = Depends(get_settings),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    owner = _owner_id(request)
     if body.kind == "image":
         st = get_secret_status("openai", settings)
         if not st.configured:
             job = MediaJob(
+                owner_id=owner,
                 kind="image", provider="openai", prompt=body.prompt, status="disabled",
                 error_message="Image generation is disabled — configure OPENAI_API_KEY in Settings or .env. No fake output generated.",
             )
@@ -1958,6 +2020,7 @@ def create_media_job(
             db.refresh(job)
             return {"id": job.id, "kind": job.kind, "status": job.status, "error_message": job.error_message}
         job = MediaJob(
+            owner_id=owner,
             kind="image", provider="openai", prompt=body.prompt, status="not_implemented",
             error_message="Key is configured, but live image job execution is not yet enabled in this local build.",
         )
@@ -1965,6 +2028,7 @@ def create_media_job(
         st = get_secret_status("video_provider", settings)
         configured = bool(settings.video_provider_endpoint.strip() and st.configured)
         job = MediaJob(
+            owner_id=owner,
             kind="video", provider="custom_video", prompt=body.prompt,
             status="not_implemented" if configured else "disabled",
             error_message=(
@@ -2059,9 +2123,14 @@ def register_mcp_server(body: McpRegisterRequest, db: Session = Depends(get_db))
 
 
 @router.get("/data/export")
-def export_local_data(db: Session = Depends(get_db)) -> dict[str, Any]:
-    """Export non-secret local user data as JSON (never contains API keys or credentials)."""
-    convs = db.query(Conversation).all()
+def export_local_data(
+    request: Request,
+    settings: Settings = Depends(get_settings),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Export non-secret data scoped strictly to the current browser/owner (never contains API keys)."""
+    owner = _owner_id(request)
+    convs = db.query(Conversation).filter(Conversation.owner_id == owner).all()
     return {
         "exported_at": datetime.now(UTC).isoformat(),
         "conversations": [
@@ -2078,16 +2147,17 @@ def export_local_data(db: Session = Depends(get_db)) -> dict[str, Any]:
             }
             for c in convs
         ],
-        "preferences": get_preferences(db),
-        "research_count": db.query(ResearchRun).count(),
+        "preferences": get_preferences(db, settings),
+        "research_count": db.query(ResearchRun).filter(ResearchRun.owner_id == owner).count(),
         "tasks_count": db.query(AgentTask).count(),
     }
 
 
 @router.delete("/data/conversations")
-def purge_conversations(db: Session = Depends(get_db)) -> dict[str, Any]:
-    count = db.query(Conversation).count()
-    db.query(Conversation).delete()
+def purge_conversations(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+    owner = _owner_id(request)
+    count = db.query(Conversation).filter(Conversation.owner_id == owner).count()
+    db.query(Conversation).filter(Conversation.owner_id == owner).delete(synchronize_session=False)
     db.commit()
     _audit(db, "privacy", "purge_conversations", "ok", {"deleted": count})
     return {"deleted_conversations": count}

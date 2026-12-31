@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import hmac
 import os
+import re
+import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from urllib.parse import urlparse
@@ -14,11 +16,13 @@ from app.api.routes import router as api_router
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.core.security import CSRFManager, SlidingWindowRateLimiter, validate_host_header
-from app.database.session import Base, init_db
+from app.database.session import Base, ensure_owner_columns, init_db
 from app.models import entities  # noqa: F401
 
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _CSRF_EXEMPT_PATHS = frozenset({"/api/v1/health", "/api/v1/session"})
+_VISITOR_COOKIE_NAME = "nexora_visitor_id"
+_VISITOR_RE = re.compile(r"^[a-f0-9]{32}$")
 
 
 def _apply_security_headers(response: Response) -> Response:
@@ -38,6 +42,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         cfg.validate_startup_safety()
         engine, _sf = init_db(cfg)
         Base.metadata.create_all(bind=engine)
+        ensure_owner_columns(engine)
         try:
             yield
         finally:
@@ -115,7 +120,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     JSONResponse(status_code=429, content={"detail": "Rate limit exceeded."})
                 )
 
-        return _apply_security_headers(await call_next(request))
+        # Per-browser private workspace identity (HttpOnly cookie in cloud or whenever supplied).
+        new_visitor_cookie: str | None = None
+        if request.url.path.startswith("/api/") and request.url.path != "/api/v1/health":
+            raw_vid = (request.cookies.get(_VISITOR_COOKIE_NAME) or "").strip().lower()
+            if _VISITOR_RE.match(raw_vid):
+                request.state.owner_id = f"v:{raw_vid}"
+            elif cfg.is_vercel:
+                new_visitor_cookie = secrets.token_hex(16)
+                request.state.owner_id = f"v:{new_visitor_cookie}"
+            else:
+                request.state.owner_id = "local"
+
+        response = _apply_security_headers(await call_next(request))
+        if new_visitor_cookie:
+            response.set_cookie(
+                key=_VISITOR_COOKIE_NAME,
+                value=new_visitor_cookie,
+                httponly=True,
+                secure=cfg.is_vercel,
+                samesite="lax",
+                path="/",
+                max_age=31536000,
+            )
+        return response
 
     # Registered last so CORS runs outermost (handles OPTIONS preflight + attaches headers to errors)
     app.add_middleware(

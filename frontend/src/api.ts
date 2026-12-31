@@ -41,7 +41,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  const resp = await fetch(`/api/v1${path}`, { ...init, headers });
+  const resp = await fetch(`/api/v1${path}`, { credentials: 'same-origin', ...init, headers });
   if (!resp.ok) {
     let payload: unknown = null;
     let msg = `Request failed (${resp.status})`;
@@ -99,6 +99,7 @@ export async function streamChat(
 
   const resp = await fetch(`/api/v1/conversations/${conversationId}/stream`, {
     method: 'POST',
+    credentials: 'same-origin',
     headers,
     body: JSON.stringify(body),
     signal,

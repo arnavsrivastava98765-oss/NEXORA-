@@ -48,6 +48,7 @@ class Conversation(Base):
     __tablename__ = "conversations"
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_new_id)
+    owner_id: Mapped[str] = mapped_column(String(64), nullable=False, default="local", index=True)
     title: Mapped[str] = mapped_column(String(200), nullable=False, default="New Conversation")
     personality: Mapped[str] = mapped_column(String(40), nullable=False, default="signature")
     provider: Mapped[str] = mapped_column(String(40), nullable=False, default="auto")
@@ -191,6 +192,7 @@ class ResearchRun(Base):
     __tablename__ = "research_runs"
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_new_id)
+    owner_id: Mapped[str] = mapped_column(String(64), nullable=False, default="local", index=True)
     query: Mapped[str] = mapped_column(String(500), nullable=False)
     provider: Mapped[str] = mapped_column(String(40), nullable=False, default="unconfigured")
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="complete")
@@ -219,6 +221,7 @@ class MediaJob(Base):
     __tablename__ = "media_jobs"
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_new_id)
+    owner_id: Mapped[str] = mapped_column(String(64), nullable=False, default="local", index=True)
     kind: Mapped[str] = mapped_column(String(20), nullable=False)  # image | video
     provider: Mapped[str] = mapped_column(String(40), nullable=False)
     prompt: Mapped[str] = mapped_column(Text, nullable=False)

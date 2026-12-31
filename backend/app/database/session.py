@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Generator
 
-from sqlalchemy import Engine, create_engine, event
+from sqlalchemy import Engine, create_engine, event, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.core.config import Settings, get_settings
@@ -36,6 +36,28 @@ _engine: Engine | None = None
 _session_factory: sessionmaker[Session] | None = None
 
 
+def ensure_owner_columns(engine: Engine) -> None:
+    """Idempotently add owner_id columns + indexes to pre-existing SQLite/Postgres tables."""
+    inspector = inspect(engine)
+    existing_tables = set(inspector.get_table_names())
+    targets = ("conversations", "research_runs", "media_jobs")
+    with engine.begin() as conn:
+        for table in targets:
+            if table not in existing_tables:
+                continue
+            cols = {c["name"] for c in inspector.get_columns(table)}
+            if "owner_id" not in cols:
+                conn.execute(
+                    text(
+                        f"ALTER TABLE {table} "
+                        "ADD COLUMN owner_id VARCHAR(64) NOT NULL DEFAULT 'local'"
+                    )
+                )
+            conn.execute(
+                text(f"CREATE INDEX IF NOT EXISTS ix_{table}_owner_id ON {table} (owner_id)")
+            )
+
+
 def init_db(settings: Settings | None = None) -> tuple[Engine, sessionmaker[Session]]:
     global _engine, _session_factory
     cfg = settings or get_settings()
@@ -44,6 +66,7 @@ def init_db(settings: Settings | None = None) -> tuple[Engine, sessionmaker[Sess
     if cfg.is_vercel:
         from app.models import entities  # noqa: F401
         Base.metadata.create_all(bind=_engine)
+        ensure_owner_columns(_engine)
     return _engine, _session_factory
 
 
