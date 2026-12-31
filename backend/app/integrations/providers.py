@@ -404,7 +404,11 @@ class OpenAICompatibleBaseAdapter(ProviderAdapter):
                 f"{self.label} is not configured. Add its API key via Settings (OS Credential Manager) or .env.",
                 provider=self.id,
             )
-        headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+        headers = {
+            "Authorization": f"Bearer {key}",
+            "Content-Type": "application/json",
+            "User-Agent": "NEXORA-FRIDAY/1.0",
+        }
         headers.update(self._extra_headers())
         return headers
 

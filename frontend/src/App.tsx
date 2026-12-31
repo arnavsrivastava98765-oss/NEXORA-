@@ -67,10 +67,14 @@ export default function App() {
 
   const loadModels = async (mode: RoutingMode = prefs.routing_mode, refresh = false) => {
     try {
-      const res = await apiFetch<{ models: RankedModel[] }>(
+      const res = await apiFetch<{ models: RankedModel[]; errors?: Record<string, string> }>(
         `/models/ranked?role=CHAT&mode=${mode}&refresh=${refresh ? 'true' : 'false'}`
       );
       setRankedModels(res.models);
+      const errEntries = Object.entries(res.errors || {});
+      if (errEntries.length > 0 && refresh) {
+        setOauthMsg(errEntries.map(([k, v]) => `${k}: ${v}`).join(' · '));
+      }
     } catch {
       // No configured providers yet — handled quietly in UI
     }
