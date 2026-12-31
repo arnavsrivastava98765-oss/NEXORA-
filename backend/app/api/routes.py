@@ -912,8 +912,9 @@ async def stream_conversation(
         spec = ROLE_SPECS[routed_role]
         pack = db.query(RoleBrainPack).filter(RoleBrainPack.role == routed_role).first()
         base_chat_dir = (
-            f"Active specialist bot: {spec.label} — {spec.tagline}. "
-            "Respond naturally in clean Markdown (do NOT wrap replies in raw JSON unless requested)."
+            f"Internal focus area: {spec.label} — {spec.tagline}. "
+            "Respond seamlessly as FRIDAY in clean Markdown (do NOT wrap replies in raw JSON unless requested, "
+            "and do NOT announce which model, provider, or internal role you are using)."
         )
         role_directive = format_brain_pack_directive(base_chat_dir, pack)
     sys_prompt = build_system_prompt(

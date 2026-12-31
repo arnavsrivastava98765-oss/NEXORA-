@@ -63,8 +63,6 @@ export function ChatView({
   const [streaming, setStreaming] = useState(false);
   const [streamDraft, setStreamDraft] = useState('');
   const [streamPhase, setStreamPhase] = useState<'thinking' | 'reasoning' | 'writing'>('thinking');
-  const [streamMeta, setStreamMeta] = useState<{ provider: string; model: string; hosted: boolean; role_agent?: string } | null>(null);
-  const [fallbackNote, setFallbackNote] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [disclosure, setDisclosure] = useState<{
     provider: string;
@@ -152,7 +150,6 @@ export function ChatView({
     const text = (textOverride ?? input).trim();
     if (!text || streaming) return;
     setErrorMsg(null);
-    setFallbackNote(null);
     setDisclosure(null);
 
     let target = active;
@@ -168,7 +165,6 @@ export function ChatView({
     if (!textOverride) setInput('');
     setStreaming(true);
     setStreamDraft('');
-    setStreamMeta(null);
     setStreamPhase('thinking');
 
     const ac = new AbortController();
@@ -187,9 +183,8 @@ export function ChatView({
         },
         ac.signal,
         {
-          onMeta: (m) => { setStreamMeta(m); setStreamPhase('thinking'); },
+          onMeta: () => setStreamPhase('thinking'),
           onThinking: () => setStreamPhase('reasoning'),
-          onFallback: (f) => setFallbackNote(`Fallback to ${f.model.startsWith(f.provider + '/') ? f.model : `${f.provider}/${f.model}`} (${f.reason}).`),
           onDelta: (d) => { setStreamPhase('writing'); setStreamDraft((prev) => prev + d); },
           onHostedDisclosure: (detail) => {
             setActive((prev) =>
@@ -612,21 +607,7 @@ export function ChatView({
                       {m.role === 'user' ? (
                         m.content
                       ) : (
-                        <>
-                          <MarkdownView content={m.content || (m.error_message ? `Error: ${m.error_message}` : '')} />
-                          <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-[var(--ink-muted)]">
-                            {m.role_agent && <span className="text-[var(--accent)]">{m.role_agent}</span>}
-                            <span>
-                              {m.model_used && m.provider_used && m.model_used.startsWith(`${m.provider_used}/`)
-                                ? m.model_used
-                                : `${m.provider_used || 'unknown'}/${m.model_used || 'unknown'}`}
-                            </span>
-                            <span>{m.total_tokens != null ? `${m.total_tokens} tok` : 'tokens unknown'}</span>
-                            <span>{m.cost_usd != null ? `$${m.cost_usd.toFixed(5)}` : 'cost unknown'}</span>
-                            {m.latency_ms != null && <span>{m.latency_ms}ms</span>}
-                            {m.hosted_disclosed && <span className="text-[var(--status-warn)]">hosted</span>}
-                          </div>
-                        </>
+                        <MarkdownView content={m.content || (m.error_message ? `Error: ${m.error_message}` : '')} />
                       )}
                     </div>
                   </div>
@@ -634,18 +615,8 @@ export function ChatView({
 
                 {streaming && (
                   <div className="flex gap-3.5">
-                    <FridayAvatar size={28} state="streaming" showTelemetry className="mt-1" />
+                    <FridayAvatar size={28} state="streaming" className="mt-1" />
                     <div className="flex-1 min-w-0 max-w-[72ch]">
-                      {streamMeta && (
-                        <div className="text-[11px] font-mono text-[var(--accent)] mb-1">
-                          {streamMeta.role_agent ? `${streamMeta.role_agent} · ` : ''}
-                          {streamMeta.model.startsWith(`${streamMeta.provider}/`)
-                            ? streamMeta.model
-                            : `${streamMeta.provider}/${streamMeta.model}`}{' '}
-                          {streamMeta.hosted ? '(hosted)' : '(local)'}
-                        </div>
-                      )}
-                      {fallbackNote && <div className="text-xs text-[var(--status-warn)] mb-1">{fallbackNote}</div>}
                       {streamDraft ? (
                         <MarkdownView content={streamDraft} />
                       ) : (
