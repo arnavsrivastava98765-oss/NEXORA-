@@ -125,6 +125,8 @@ export function ChatView({
   const [listening, setListening] = useState(false);
   const [voiceNote, setVoiceNote] = useState<string | null>(null);
   const [showModelPicker, setShowModelPicker] = useState(false);
+  const [modelSearch, setModelSearch] = useState('');
+  const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
   const [perfMode, setPerfMode] = useState<PerformanceMode>(readSavedPerfMode);
   const [audioLevel, setAudioLevel] = useState(0);
   const [activeArtifact, setActiveArtifact] = useState<ArtifactItem | null>(null);
@@ -689,119 +691,254 @@ export function ChatView({
               <span className="tabular-nums hidden sm:inline">{rankedModels.length > 0 ? `${rankedModels.length} models` : 'Connect model'}</span>
             </button>
 
-            {/* Floating frosted-porcelain Cute Living Jelly Model Popover (never shifts hero!) */}
-            {showModelPicker && (
-              <div
-                role="dialog"
-                aria-label="Model selector"
-                className="popover-in absolute right-0 top-[calc(100%+10px)] z-40 w-[min(700px,calc(100vw-4.5rem))] rounded-2xl border border-[var(--border-strong)] bg-[rgba(255,255,255,0.95)] backdrop-blur-xl shadow-[0_24px_60px_rgba(20,22,27,0.18)] p-4 sm:p-5"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2.5 mb-4">
-                  <div className="text-xs text-[var(--ink-secondary)]">
-                    Ranked by reported capabilities and real observed reliability.
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <select
-                      aria-label="Mobile routing filter"
-                      value={routingMode}
-                      onChange={(e) => onChangeRoutingMode(e.target.value as RoutingMode)}
-                      className="focus-ring btn-quiet sm:hidden px-2.5 py-1 text-[11px]"
-                    >
-                      <option value="all">All models</option>
-                      <option value="free_only">Free &amp; local</option>
-                      <option value="local_only">Local only</option>
-                    </select>
-                    <button
-                      type="button"
-                      onClick={onRefreshModels}
-                      className="focus-ring btn-quiet inline-flex items-center gap-1 px-2.5 py-1 text-[11px]"
-                    >
-                      <RefreshCw className="w-3 h-3" /> Refresh
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowModelPicker(false)}
-                      aria-label="Close model picker"
-                      className="focus-ring p-1 text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
+            {/* Floating frosted-porcelain Full Ranked Model Directory (ALL models #1..#N, 60fps) */}
+            {showModelPicker && (() => {
+              const provLabel = (p: string) =>
+                p === 'custom_openai'
+                  ? 'xAI / Custom'
+                  : p === 'nvidia'
+                    ? 'NVIDIA'
+                    : p === 'openai'
+                      ? 'OpenAI'
+                      : p === 'gemini'
+                        ? 'Gemini'
+                        : p === 'groq'
+                          ? 'Groq'
+                          : p === 'openrouter'
+                            ? 'OpenRouter'
+                            : p === 'anthropic'
+                              ? 'Anthropic'
+                              : p === 'cloudflare'
+                                ? 'Cloudflare'
+                                : p;
+              const provCounts = new Map<string, number>();
+              for (const rm of rankedModels) {
+                provCounts.set(rm.provider, (provCounts.get(rm.provider) ?? 0) + 1);
+              }
+              const provList = Array.from(provCounts.entries()).sort((a, b) => b[1] - a[1]);
+              const qLow = modelSearch.trim().toLowerCase();
+              const filteredModels = rankedModels.filter((rm) => {
+                if (modelProviderFilter !== 'all' && rm.provider !== modelProviderFilter) return false;
+                if (!qLow) return true;
+                return (
+                  rm.display_name.toLowerCase().includes(qLow) ||
+                  rm.id.toLowerCase().includes(qLow) ||
+                  rm.provider.toLowerCase().includes(qLow) ||
+                  String(rm.rank) === qLow
+                );
+              });
 
-                {rankedModels.length === 0 ? (
-                  <div className="flex flex-wrap items-center justify-between gap-3 py-2 text-xs text-[var(--ink-secondary)]">
-                    <span>Add a free NVIDIA NIM key (or Gemini, Groq, OpenRouter, or Ollama) in Settings to unlock models.</span>
-                    <button type="button" onClick={onOpenSettings} className="focus-ring btn-primary px-3.5 py-1.5 text-xs">
-                      Open Settings
-                    </button>
+              return (
+                <div
+                  role="dialog"
+                  aria-label="Model selector"
+                  className="popover-in absolute right-0 top-[calc(100%+10px)] z-40 w-[min(640px,calc(100vw-1.5rem))] rounded-2xl border border-[var(--border-strong)] bg-[rgba(255,255,255,0.97)] backdrop-blur-xl shadow-[0_24px_60px_rgba(20,22,27,0.2)] p-3.5 sm:p-4 flex flex-col max-h-[76vh]"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5 shrink-0">
+                    <div>
+                      <div className="text-xs font-semibold text-[var(--ink-primary)] tabular-nums">
+                        All {rankedModels.length} Models · Ranked #1 to #{rankedModels.length}
+                      </div>
+                      <div className="text-[11px] text-[var(--ink-muted)]">
+                        Real evals &amp; reliability dominate; ID-tier hints break cold-start ties.
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        aria-label="Mobile routing filter"
+                        value={routingMode}
+                        onChange={(e) => onChangeRoutingMode(e.target.value as RoutingMode)}
+                        className="focus-ring btn-quiet sm:hidden px-2 py-1 text-[11px]"
+                      >
+                        <option value="all">All</option>
+                        <option value="free_only">Free</option>
+                        <option value="local_only">Local</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={onRefreshModels}
+                        className="focus-ring btn-quiet inline-flex items-center gap-1 px-2.5 py-1 text-[11px]"
+                      >
+                        <RefreshCw className="w-3 h-3" /> Refresh
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowModelPicker(false)}
+                        aria-label="Close model picker"
+                        className="focus-ring p-1 text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
-                ) : (
-                  <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 gap-x-1.5 gap-y-3 max-h-[52vh] overflow-y-auto pb-1 pr-1">
-                    {(() => {
-                      const shapes: JellyShape[] = ['crown', 'mochi', 'ears', 'sprout', 'halo', 'drop', 'cat', 'pebble'];
-                      return (
-                        <>
+
+                  {rankedModels.length === 0 ? (
+                    <div className="flex flex-wrap items-center justify-between gap-3 py-2 text-xs text-[var(--ink-secondary)]">
+                      <span>Add a free NVIDIA NIM key (or Gemini, Groq, OpenRouter, or Ollama) in Settings to unlock models.</span>
+                      <button type="button" onClick={onOpenSettings} className="focus-ring btn-primary px-3.5 py-1.5 text-xs">
+                        Open Settings
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      {/* Search + provider filter chips */}
+                      <div className="space-y-2 mb-2.5 shrink-0">
+                        <div className="relative">
+                          <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--ink-muted)]" />
+                          <input
+                            type="text"
+                            value={modelSearch}
+                            onChange={(e) => setModelSearch(e.target.value)}
+                            placeholder={`Search all ${rankedModels.length} models by name, provider, or rank...`}
+                            aria-label="Search ranked models"
+                            className="focus-ring field w-full pl-8 pr-3 py-1.5 text-xs"
+                          />
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1">
                           <button
                             type="button"
-                            onClick={() => {
-                              updateActive({ provider: 'auto', model: 'auto' });
-                              setShowModelPicker(false);
-                            }}
-                            className={`focus-ring jelly-seat ${!active || active.provider === 'auto' ? 'jelly-seat-active' : ''}`}
+                            onClick={() => setModelProviderFilter('all')}
+                            className={`focus-ring rounded-full px-2.5 py-0.5 text-[10.5px] font-medium border transition ${
+                              modelProviderFilter === 'all'
+                                ? 'bg-[#15171c] text-white border-[#15171c]'
+                                : 'border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                            }`}
                           >
-                            <JellyOrb hue={328} size={42} shape="crown" mood={!active || active.provider === 'auto' ? 'ready' : 'idle'} />
-                            <span className="text-[11px] font-medium">Auto</span>
-                            {(!active || active.provider === 'auto') && (
-                              <span
-                                className="h-[2.5px] w-6 rounded-full"
-                                style={{ background: 'oklch(0.66 0.22 328)' }}
-                                aria-hidden="true"
-                              />
-                            )}
+                            All ({rankedModels.length})
                           </button>
-                          {rankedModels.slice(0, 18).map((m, idx) => {
+                          {provList.map(([pid, cnt]) => (
+                            <button
+                              key={pid}
+                              type="button"
+                              onClick={() => setModelProviderFilter(pid)}
+                              className={`focus-ring rounded-full px-2.5 py-0.5 text-[10.5px] font-medium border transition tabular-nums ${
+                                modelProviderFilter === pid
+                                  ? 'bg-[#15171c] text-white border-[#15171c]'
+                                  : 'border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                              }`}
+                            >
+                              {provLabel(pid)} ({cnt})
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Auto row */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          updateActive({ provider: 'auto', model: 'auto' });
+                          setShowModelPicker(false);
+                        }}
+                        className={`focus-ring w-full mb-1.5 shrink-0 flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition ${
+                          !active || active.provider === 'auto'
+                            ? 'border-[rgba(20,22,27,0.3)] bg-[rgba(21,23,28,0.06)]'
+                            : 'border-[var(--border-subtle)] hover:bg-[rgba(20,22,27,0.03)]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <JellyOrb hue={328} size={28} shape="crown" mood={!active || active.provider === 'auto' ? 'ready' : 'idle'} />
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-[var(--ink-primary)]">Auto (Recommended)</div>
+                            <div className="text-[10.5px] text-[var(--ink-muted)] truncate">
+                              FRIDAY picks #1 live healthy model &amp; auto-fails over across all {rankedModels.length}
+                            </div>
+                          </div>
+                        </div>
+                        {(!active || active.provider === 'auto') && (
+                          <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#15171c] text-white shrink-0">
+                            Active
+                          </span>
+                        )}
+                      </button>
+
+                      {/* Complete scrollable ranked list #1..#N (zero truncation!) */}
+                      <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)] rounded-xl bg-white/80">
+                        {filteredModels.length === 0 ? (
+                          <div className="py-6 text-center text-xs text-[var(--ink-muted)]">
+                            No models match &ldquo;{modelSearch}&rdquo;.
+                          </div>
+                        ) : (
+                          filteredModels.map((m) => {
                             const selected = active?.provider === m.provider && active?.model === m.id;
-                            const mHue = Math.round(((idx + 1) * 137.508 + 328) % 360);
+                            const mHue = hueFromSeed(`${m.provider}:${m.id}`);
+                            const rankColor =
+                              m.rank === 1
+                                ? '#b45309'
+                                : m.rank === 2
+                                  ? '#475569'
+                                  : m.rank === 3
+                                    ? '#9a3412'
+                                    : 'var(--ink-muted)';
                             return (
                               <button
                                 key={`${m.provider}:${m.id}`}
                                 type="button"
-                                title={`${m.display_name} — ${m.reasons.join(', ')}`}
+                                title={`#${m.rank} ${m.display_name} (${m.provider}) — score ${m.heuristic_score} · ${m.reasons.join(', ')}`}
                                 onClick={() => {
                                   updateActive({ provider: m.provider, model: m.id });
                                   setShowModelPicker(false);
                                 }}
-                                className={`focus-ring jelly-seat ${selected ? 'jelly-seat-active' : ''}`}
+                                className={`focus-ring w-full flex items-center gap-2.5 px-3 py-2 text-left transition ${
+                                  selected
+                                    ? 'bg-[rgba(21,23,28,0.08)]'
+                                    : 'hover:bg-[rgba(20,22,27,0.035)]'
+                                }`}
                               >
-                                <JellyOrb
-                                  hue={mHue}
-                                  size={40}
-                                  shape={shapes[(idx + 1) % shapes.length]}
-                                  variant={idx % 2 === 0 ? 'a' : 'b'}
-                                  mood={selected ? 'ready' : 'idle'}
-                                  delay={-(idx * 0.45)}
-                                />
-                                <span className={`text-[11px] max-w-[92px] truncate ${selected ? 'font-medium text-[var(--ink-primary)]' : ''}`}>
-                                  {m.display_name.split('/').pop()}
+                                <span
+                                  className="w-9 shrink-0 font-mono text-[11px] font-semibold tabular-nums text-right"
+                                  style={{ color: rankColor }}
+                                >
+                                  #{m.rank}
                                 </span>
-                                {selected && (
+                                {m.rank <= 10 ? (
+                                  <JellyOrb hue={mHue} size={22} shape="mochi" showFace={false} mood={selected ? 'ready' : 'idle'} />
+                                ) : (
                                   <span
-                                    className="h-[2px] w-5 rounded-full"
-                                    style={{ background: `oklch(0.76 0.16 ${mHue})` }}
                                     aria-hidden="true"
+                                    className="w-5 h-5 rounded-full shrink-0 border border-black/10"
+                                    style={{
+                                      background: `radial-gradient(circle at 32% 30%, oklch(0.88 0.12 ${mHue}), oklch(0.66 0.18 ${mHue}))`,
+                                    }}
                                   />
                                 )}
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    <span className={`text-xs truncate ${selected ? 'font-semibold text-[var(--ink-primary)]' : 'font-medium text-[var(--ink-primary)]'}`}>
+                                      {m.display_name.split('/').pop()}
+                                    </span>
+                                    <span className="shrink-0 text-[9.5px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-[rgba(20,22,27,0.05)] text-[var(--ink-muted)] font-mono">
+                                      {provLabel(m.provider)}
+                                    </span>
+                                  </div>
+                                  <div className="text-[10px] text-[var(--ink-muted)] truncate">
+                                    {m.reasons.slice(0, 3).join(' · ')}
+                                  </div>
+                                </div>
+                                <div className="shrink-0 text-right font-mono tabular-nums">
+                                  <div className="text-[11px] font-semibold text-[var(--ink-secondary)]">
+                                    {m.heuristic_score.toFixed(1)}
+                                  </div>
+                                  {m.avg_latency_ms != null && (
+                                    <div className="text-[9.5px] text-[var(--ink-muted)]">
+                                      {Math.round(m.avg_latency_ms)}ms
+                                    </div>
+                                  )}
+                                </div>
                               </button>
                             );
-                          })}
-                        </>
-                      );
-                    })()}
-                  </div>
-                )}
-              </div>
-            )}
+                          })
+                        )}
+                      </div>
+                      <div className="pt-2 text-[10.5px] text-[var(--ink-muted)] flex items-center justify-between shrink-0 tabular-nums">
+                        <span>Showing {filteredModels.length} of {rankedModels.length} models</span>
+                        <span>Score combines evals, live reliability &amp; tier hints</span>
+                      </div>
+                    </>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         </header>
 

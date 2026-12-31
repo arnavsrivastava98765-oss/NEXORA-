@@ -198,6 +198,66 @@ def rank_models_for_role(
             reasons.append("local/private")
 
         low_id = m.id.lower()
+
+        # Demote non-chat / media / audio / embedding / legacy utility IDs to the very bottom
+        _util_tokens = (
+            "tts", "whisper", "transcribe", "realtime", "audio", "dall-e", "gpt-image",
+            "sora", "imagen", "veo", "moderation", "embedding", "embed-", "bge-", "rerank",
+            "davinci", "babbage", "curie", "text-search", "text-similarity", "aqa",
+            "computer-use", "robotics", "lyria", "native-audio",
+        )
+        if any(tok in low_id for tok in _util_tokens) or low_id.endswith("-ada"):
+            score -= 12.0
+            reasons.append("non-chat utility id")
+        else:
+            # Transparent cross-provider ID-family tier hints (real evals/metrics always override)
+            if any(
+                tok in low_id
+                for tok in (
+                    "gpt-5", "o3-pro", "claude-opus-4", "claude-sonnet-4",
+                    "gemini-2.5-pro", "gemini-3-pro", "grok-4", "deepseek-r1",
+                    "nemotron-3-ultra-550b",
+                )
+            ):
+                score += 3.2
+                reasons.append("frontier id-tier hint")
+            elif any(
+                tok in low_id
+                for tok in (
+                    "gpt-4.1", "gpt-4o", "o4-mini", "o3", "o1",
+                    "gemini-2.5-flash", "gemini-3-flash", "grok-3",
+                    "claude-3-7", "claude-3.7", "claude-3-5-sonnet", "claude-3.5-sonnet",
+                    "deepseek-v3", "qwen3-235b", "llama-3.3-70b", "llama-4-maverick",
+                    "nemotron-3.5-super",
+                )
+            ):
+                score += 2.4
+                reasons.append("flagship id-tier hint")
+            elif any(
+                tok in low_id
+                for tok in (
+                    "gpt-4.1-mini", "gpt-4o-mini", "gemini-2.0-flash", "gemini-1.5-pro",
+                    "grok-2", "claude-3-5-haiku", "claude-3.5-haiku", "llama-3.1-70b",
+                    "llama-4-scout", "qwen4-35b", "qwen3-32b", "mistral-large", "mixtral",
+                )
+            ):
+                score += 1.5
+                reasons.append("strong id-tier hint")
+            elif any(
+                tok in low_id
+                for tok in (
+                    "flash-lite", "gpt-4.1-nano", "gpt-3.5", "llama-3.1-8b",
+                    "llama-3.2", "gemma-3", "nemotron-3.5-lightning", "poolside/laguna",
+                )
+            ):
+                score += 0.8
+                reasons.append("fast id-tier hint")
+
+            # Clean production aliases slightly ahead of dated snapshots/previews before real runs
+            if any(tok in low_id for tok in ("-preview", "-exp", "-latest", "-001", "-2024-", "-2025-")):
+                score -= 0.45
+                reasons.append("preview/snapshot id")
+
         if role in {"CHAT", "DOCUMENTATION"}:
             if any(tok in low_id for tok in ("-flash", "-lightning", "-bolt", "-mini", "-xs")):
                 score += 0.35
