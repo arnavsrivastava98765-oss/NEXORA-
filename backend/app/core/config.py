@@ -86,6 +86,9 @@ class Settings(BaseSettings):
     sarvam_api_key: str = ""
     sarvam_base_url: str = "https://api.sarvam.ai/v2"
 
+    apinex_api_key: str = ""
+    apinex_base_url: str = "https://api.apinex.bond/v1"
+
     custom_openai_name: str = "Custom OpenAI-Compatible"
     custom_openai_base_url: str = ""
     custom_openai_api_key: str = ""

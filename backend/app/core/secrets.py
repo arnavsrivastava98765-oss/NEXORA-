@@ -43,6 +43,7 @@ SECRET_ENV_MAP: dict[str, str] = {
     "anthropic": "ANTHROPIC_API_KEY",
     "gemini": "GEMINI_API_KEY",
     "sarvam": "SARVAM_API_KEY",
+    "apinex": "APINEX_API_KEY",
     "custom_openai": "CUSTOM_OPENAI_API_KEY",
     "brave_search": "BRAVE_SEARCH_API_KEY",
     "video_provider": "VIDEO_PROVIDER_API_KEY",
@@ -54,12 +55,19 @@ SECRET_ENV_MAP: dict[str, str] = {
 # Common alternate env var names checked ONLY if the primary slot is empty (zero secret logging).
 SECRET_ENV_ALIASES: dict[str, tuple[str, ...]] = {
     "nvidia": ("NVIDIA_KEY",),
-    "groq": ("GROQ_KEY", "GROQCLOUD_API_KEY", "GROQ_CLOUD_API_KEY"),
+    "groq": ("GROQ_KEY", "GROQ_API_KEYS", "GROQCLOUD_API_KEY", "GROQ_CLOUD_API_KEY"),
     "openai": ("OPEN_AI_API_KEY", "OPENAI_KEY", "OPEN_AI_KEY"),
     "gemini": ("GOOGLE_API_KEY", "GEMINI_KEY"),
     "openrouter": ("OPEN_ROUTER_API_KEY", "OPENROUTER_KEY"),
     "anthropic": ("CLAUDE_API_KEY", "ANTHROPIC_KEY"),
-    "sarvam": ("SARVAM_KEY", "INDUS_SARVAM_API_KEY", "INDUS_API_KEY", "SARVAM_SUBSCRIPTION_KEY"),
+    "sarvam": (
+        "SARVAM_KEY",
+        "SARVAM_AI_KEYS",
+        "INDUS_SARVAM_API_KEY",
+        "INDUS_API_KEY",
+        "SARVAM_SUBSCRIPTION_KEY",
+    ),
+    "apinex": ("APINEX_KEY", "APINEX_KEYS"),
     "custom_openai": ("CUSTOM_API_KEY",),
 }
 

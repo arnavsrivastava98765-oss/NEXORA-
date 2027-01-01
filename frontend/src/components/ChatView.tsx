@@ -710,9 +710,11 @@ export function ChatView({
                               ? 'Anthropic'
                               : p === 'sarvam'
                                 ? 'Sarvam AI'
-                                : p === 'cloudflare'
-                                  ? 'Cloudflare'
-                                  : p;
+                                : p === 'apinex'
+                                  ? 'APInex'
+                                  : p === 'cloudflare'
+                                    ? 'Cloudflare'
+                                    : p;
               const provCounts = new Map<string, number>();
               for (const rm of rankedModels) {
                 provCounts.set(rm.provider, (provCounts.get(rm.provider) ?? 0) + 1);

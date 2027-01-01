@@ -27,6 +27,7 @@ ProviderId = Literal[
     "anthropic",
     "gemini",
     "sarvam",
+    "apinex",
     "custom_openai",
 ]
 
@@ -663,7 +664,7 @@ class GroqAdapter(OpenAICompatibleBaseAdapter):
     def _grok_env_for_groq(self) -> str:
         import os as _os
 
-        for env_name in ("GROK_API_KEY", "GROK_KEY"):
+        for env_name in ("GROK_API_KEY", "GROK_KEY", "GROK_APIKEY___"):
             raw = _clean_secret_value(_os.environ.get(env_name, ""))
             if raw.startswith("gsk_"):
                 return raw
@@ -817,8 +818,8 @@ class CustomOpenAIAdapter(OpenAICompatibleBaseAdapter):
             if direct:
                 return direct
         # Accept non-gsk_ keys saved under GROK_API_KEY / GROK_KEY (gsk_ routes to GroqCloud)
-        for env_name in ("GROK_API_KEY", "GROK_KEY"):
-            grok_env = _os.environ.get(env_name, "").strip()
+        for env_name in ("GROK_API_KEY", "GROK_KEY", "GROK_APIKEY___"):
+            grok_env = _clean_secret_value(_os.environ.get(env_name, ""))
             if grok_env and not grok_env.startswith("gsk_"):
                 return grok_env
         return ""
@@ -1277,6 +1278,29 @@ class SarvamAdapter(OpenAICompatibleBaseAdapter):
         ]
 
 
+class ApinexAdapter(OpenAICompatibleBaseAdapter):
+    """First-class APInex OpenAI-compatible gateway adapter (api.apinex.bond/v1)."""
+
+    id: ProviderId = "apinex"
+    label = "APInex"
+    secret_slot = "apinex"
+
+    def _base_url(self) -> str:
+        return validate_remote_provider_url(self.settings.apinex_base_url, allow_loopback_http=False)
+
+    def status(self) -> ProviderStatus:
+        st = super().status()
+        st.note = "APInex OpenAI-compatible gateway (api.apinex.bond/v1 · third-party free/paid tier)."
+        return st
+
+    def _stream_read_timeout(self, payload: ChatPayload) -> float:
+        return 20.0
+
+    async def list_models(self) -> list[ModelInfo]:
+        models = await super().list_models()
+        return [m for m in models if _is_chat_candidate_id(m.id)]
+
+
 def build_adapters(
     settings: Settings,
     overrides: dict[str, str] | None = None,
@@ -1292,6 +1316,7 @@ def build_adapters(
         "anthropic": AnthropicAdapter(settings),
         "gemini": GeminiAdapter(settings),
         "sarvam": SarvamAdapter(settings),
+        "apinex": ApinexAdapter(settings),
         "custom_openai": CustomOpenAIAdapter(
             settings,
             base_url_override=ov.get("custom_openai_base_url", ""),

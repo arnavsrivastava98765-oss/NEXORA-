@@ -183,6 +183,7 @@ const ENV_VAR_LABELS: Record<string, string> = {
   anthropic: 'ANTHROPIC_API_KEY',
   gemini: 'GEMINI_API_KEY',
   sarvam: 'SARVAM_API_KEY',
+  apinex: 'APINEX_API_KEY',
   custom_openai: 'CUSTOM_OPENAI_API_KEY',
 };
 

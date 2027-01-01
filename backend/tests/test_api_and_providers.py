@@ -73,17 +73,33 @@ def test_providers_never_leak_secrets_and_report_untested(client: TestClient) ->
     r = client.get("/api/v1/providers")
     assert r.status_code == 200
     data = r.json()
-    assert len(data) == 10
+    assert len(data) == 11
     raw = json.dumps(data).lower()
     assert "api_key" not in raw
     by_id = {p["id"]: p for p in data}
     assert by_id["nvidia"]["verification_status"] == "not_configured"
     assert by_id["groq"]["verification_status"] == "not_configured"
     assert by_id["sarvam"]["verification_status"] == "not_configured"
+    assert by_id["apinex"]["verification_status"] == "not_configured"
     assert by_id["cloudflare"]["verification_status"] == "not_configured"
     assert by_id["openrouter"]["supports_oauth_pkce"] is True
     assert by_id["ollama"]["verification_status"] == "untested"
     assert by_id["openai"]["verification_status"] == "not_configured"
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_groq_sarvam_apinex_exact_vercel_aliases(
+    tmp_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.integrations.providers import ApinexAdapter, GroqAdapter, SarvamAdapter
+
+    monkeypatch.setenv("GROQ_API_KEYS", '"gsk_test_plural_12345"')
+    monkeypatch.setenv("SARVAM_AI_KEYS", "sk_sarvam_plural_123")
+    monkeypatch.setenv("APINEX_KEYS", "sk-apx-plural-123")
+    assert GroqAdapter(tmp_settings).status().configured is True
+    assert SarvamAdapter(tmp_settings).status().configured is True
+    assert ApinexAdapter(tmp_settings).status().configured is True
 
 
 @respx.mock
