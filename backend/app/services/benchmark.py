@@ -217,7 +217,7 @@ async def probe_single_model(
     low = model_id.lower()
     is_reas = is_reasoning_model(model_id)
     eff_timeout = timeout_s if timeout_s is not None else (25.0 if is_reas else 15.0)
-    max_tok = 768 if is_reas else (256 if "inkling" in low else 64)
+    max_tok = 1536 if is_reas else (256 if "inkling" in low else 64)
 
     for attempt in range(2):
         t0 = time.monotonic()
@@ -233,7 +233,7 @@ async def probe_single_model(
                         system_prompt="Reply with the single word OK.",
                         temperature=0.0,
                         max_tokens=max_tok,
-                        extra={"fast_chat": True},
+                        extra={"fast_chat": True, "read_timeout_s": eff_timeout},
                     )
                 ):
                     if ch.error:
@@ -293,8 +293,11 @@ async def probe_single_model(
             raw_txt = str(exc).strip() or type(exc).__name__
             safe_err = redact_string(raw_txt)[:220]
             err_kind, _code, _cd = classify_error_kind(safe_err)
-            if err_kind == "server_5xx" and attempt == 0:
-                await asyncio.sleep(1.2)
+            if attempt == 0 and (
+                err_kind == "server_5xx"
+                or (err_kind == "quota_429" and adapter.id in _PER_MODEL_429_PROVIDERS)
+            ):
+                await asyncio.sleep(2.5 if err_kind == "quota_429" else 1.2)
                 continue
             # Always preserve the exact raw error text when generic or informative!
             lbl = error_kind_label(err_kind)
@@ -337,6 +340,7 @@ async def probe_all_providers(
     exclude_keys: set[str] | None = None,
     blocked_buckets: set[str] | None = None,
     include_live: bool = False,
+    timeout_s: float | None = None,
 ) -> dict[str, Any]:
     """
     Wave-based full-catalog sweeper (works cleanly for 200..1000+ models without Vercel timeouts):
@@ -413,7 +417,7 @@ async def probe_all_providers(
         billing_hits = 0
         forbidden_hits = 0
         for item in items:
-            res = await probe_single_model(ad, item.id)
+            res = await probe_single_model(ad, item.id, timeout_s=timeout_s)
             bucket_results.append(res)
             scanned_local.append(f"{pid}:{item.id}")
             with sf() as db:

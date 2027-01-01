@@ -2624,6 +2624,7 @@ class ProbeRunRequest(BaseModel):
     exclude_keys: list[str] = Field(default_factory=list, max_length=2000)
     blocked_buckets: list[str] = Field(default_factory=list, max_length=100)
     include_live: bool = False
+    timeout_s: float | None = Field(default=None, ge=5.0, le=50.0)
 
 
 @router.get("/models/benchmarks")
@@ -2685,6 +2686,7 @@ async def trigger_model_probe(
             exclude_keys=set(body.exclude_keys),
             blocked_buckets=set(body.blocked_buckets),
             include_live=body.include_live,
+            timeout_s=body.timeout_s,
         )
     with get_session_factory()() as sdb:
         refreshed = rank_models_for_role(discovered, "CHAT", sdb, mode=body.routing_mode, role_override=ov_map.get("CHAT"))

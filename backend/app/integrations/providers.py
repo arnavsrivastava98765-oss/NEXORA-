@@ -656,11 +656,16 @@ class NvidiaNimAdapter(OpenAICompatibleBaseAdapter):
         # Disable hidden chain-of-thought on fast interactive CHAT/probe turns for reasoning families
         if payload.extra.get("fast_chat"):
             low = payload.model.lower()
-            if low.startswith(("qwen/", "nvidia/nemotron-", "thinkingmachines/", "z-ai/", "stepfun-ai/", "minimaxai/")):
+            if low.startswith(
+                ("qwen/", "nvidia/nemotron-", "thinkingmachines/", "z-ai/", "stepfun-ai/", "minimaxai/", "moonshotai/")
+            ):
                 return {"chat_template_kwargs": {"enable_thinking": False}}
         return {}
 
     def _stream_read_timeout(self, payload: ChatPayload) -> float:
+        ov = payload.extra.get("read_timeout_s")
+        if isinstance(ov, (int, float)):
+            return max(5.0, min(55.0, float(ov)))
         return 25.0
 
     async def list_models(self) -> list[ModelInfo]:
@@ -1292,8 +1297,13 @@ class GeminiAdapter(ProviderAdapter):
         emitted_text = False
         emitted_thinking = False
         try:
-            read_t = 30.0 if is_heavy_gemini else 15.0
-            async with _safe_client(self.settings.nexora_provider_timeout_seconds, stream_read_s=read_t) as client:
+            ov_t = payload.extra.get("read_timeout_s")
+            read_t = (
+                max(5.0, min(55.0, float(ov_t)))
+                if isinstance(ov_t, (int, float))
+                else (30.0 if is_heavy_gemini else 15.0)
+            )
+            async with _safe_client(max(self.settings.nexora_provider_timeout_seconds, read_t + 5.0), stream_read_s=read_t) as client:
                 async with client.stream("POST", url, headers=headers, json=body) as resp:
                     if 300 <= resp.status_code < 400:
                         raise ProviderError(
@@ -1603,8 +1613,13 @@ class GeminiCloudAdapter(GeminiAdapter):
             emitted_thinking = False
             usage = UsageInfo()
             try:
-                read_t = 30.0 if is_heavy else 15.0
-                async with _safe_client(self.settings.nexora_provider_timeout_seconds, stream_read_s=read_t) as client:
+                ov_t = payload.extra.get("read_timeout_s")
+                read_t = (
+                    max(5.0, min(55.0, float(ov_t)))
+                    if isinstance(ov_t, (int, float))
+                    else (30.0 if is_heavy else 15.0)
+                )
+                async with _safe_client(max(self.settings.nexora_provider_timeout_seconds, read_t + 5.0), stream_read_s=read_t) as client:
                     async with client.stream("POST", url, headers=headers, json=body) as resp:
                         if 300 <= resp.status_code < 400:
                             raise ProviderError(
