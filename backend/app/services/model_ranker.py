@@ -122,7 +122,9 @@ _COLD_START_UNRESPONSIVE_NVIDIA = frozenset(
     }
 )
 
-_DEAD_ERROR_KINDS = frozenset({"not_found_404", "auth_401", "billing_402", "forbidden_403"})
+_DEAD_ERROR_KINDS = frozenset(
+    {"not_found_404", "auth_401", "billing_402", "forbidden_403", "not_enabled_400"}
+)
 _PER_MODEL_429_PROVIDERS = frozenset({"gemini", "openai", "nvidia", "groq"})
 _PROVIDER_TRIP_KINDS = frozenset({"auth_401", "billing_402", "forbidden_403", "quota_429"})
 
@@ -174,6 +176,15 @@ def is_reasoning_model(model_id: str) -> bool:
             "deepseekv4",
             "gemini-4",
             "gemini-3",
+            "flash-latest",
+            "gemma-4",
+            "glm-5",
+            "glm5",
+            "kimi-k3",
+            "step-5",
+            "minimax-m3",
+            "bolt",
+            "inkling",
             "r1-distill",
             "-reasoning",
             "opus",
@@ -202,6 +213,8 @@ def classify_error_kind(
 
     if code == 404 or "not found" in msg or "model_not_found" in msg or "does not exist" in msg:
         return "not_found_404", 404, 86400
+    if "provisioned throughput" in msg or "not enabled for your" in msg:
+        return "not_enabled_400", 400, 86400
     if code == 401 or "unauthorized" in msg or "invalid api key" in msg or "authentication" in msg:
         return "auth_401", 401, 21600
     if code == 403 or "denied access" in msg or "forbidden" in msg:
@@ -222,11 +235,12 @@ def classify_error_kind(
 
 def error_kind_label(kind: str | None) -> str:
     labels = {
-        "quota_429": "HTTP 429 Quota",
+        "quota_429": "HTTP 429 Limit",
         "auth_401": "HTTP 401 Key",
-        "billing_402": "HTTP 402 Billing",
+        "billing_402": "HTTP 402 Credits",
         "forbidden_403": "HTTP 403 Denied",
         "not_found_404": "HTTP 404 Missing",
+        "not_enabled_400": "HTTP 400 Disabled",
         "timeout": "Timeout",
         "empty": "Empty Reply",
         "server_5xx": "Server 5xx",
@@ -476,6 +490,8 @@ class RankedModel:
     eval_score_pct: float | None = None
     eval_infra_error: bool = False
     is_utility: bool = False
+    strength_rank: int = 0
+    strength_score: float = 0.0
     score_breakdown: dict[str, float] = field(default_factory=dict)
 
 
@@ -870,6 +886,16 @@ def rank_models_for_role(
             if is_utility
             else round(max(0.0, min(100.0, cap_score + eval_score + health_score + fit_score)), 1)
         )
+        # Pure Strength Score (0..100): ignores 429/402/cooldown so "All Chat" ranks strongest AI first!
+        if is_utility:
+            strength_val = 0.0
+        else:
+            cap_70 = (cap_score / 40.0) * 70.0
+            if eval_pct is not None and not eval_infra:
+                eval_20 = (eval_pct / 100.0) * 20.0
+            else:
+                eval_20 = (cap_score / 40.0) * 14.0
+            strength_val = round(max(0.0, min(100.0, cap_70 + eval_20 + fit_score)), 1)
 
         scored.append(
             RankedModel(
@@ -899,6 +925,8 @@ def rank_models_for_role(
                 eval_score_pct=eval_pct,
                 eval_infra_error=eval_infra,
                 is_utility=is_utility,
+                strength_rank=0,
+                strength_score=strength_val,
                 score_breakdown={
                     "capability": round(cap_score, 1),
                     "eval": round(eval_score, 1),
@@ -908,6 +936,21 @@ def rank_models_for_role(
             )
         )
 
+    # Dual Ranking 1: pure global strength rank (ignores 429/402/dead)
+    strength_ordered = sorted(
+        scored,
+        key=lambda r: (
+            1 if r.is_utility else 0,
+            -r.strength_score,
+            -_model_param_billions(r.id),
+            r.provider,
+            r.id,
+        ),
+    )
+    for s_idx, s_item in enumerate(strength_ordered, start=1):
+        s_item.strength_rank = s_idx
+
+    # Dual Ranking 2: LIVE routing & usability rank (Pinned > LIVE > Unverified > Cooldown > Dead)
     def _sort_key(r: RankedModel) -> tuple[int, int, float, int, str, str]:
         pinned = 1 if (role_override and (r.provider, r.id) == role_override) else 0
         if pinned:

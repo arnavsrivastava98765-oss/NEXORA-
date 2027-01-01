@@ -214,3 +214,23 @@ def test_live_model_never_masked_by_sibling_429(tmp_settings: Settings) -> None:
         by_id = {r.id: r for r in ranked}
         assert by_id["gemini-4-hydrogen"].health_state == "live"
         assert by_id["gemini-pro-latest"].health_state == "cooldown"
+
+
+def test_dual_strength_vs_live_rankings(tmp_settings: Settings) -> None:
+    eng, sf = init_db(tmp_settings)
+    Base.metadata.create_all(bind=eng)
+    models = [
+        ModelInfo(provider="openai", id="gpt-6.3-astra", display_name="GPT-6.3 Astra", local=False),
+        ModelInfo(provider="groq", id="allam-2-7b", display_name="Allam 2 7B", local=False),
+    ]
+    with sf() as db:
+        record_model_outcome(db, "openai", "gpt-6.3-astra", success=False, error_message="HTTP 429 rate limit")
+        record_model_outcome(db, "groq", "allam-2-7b", success=True, latency_ms=220, ttft_ms=190)
+        ranked = rank_models_for_role(models, "CHAT", db)
+        by_id = {r.id: r for r in ranked}
+        # Strength tab ranks strongest AI #1 even if rate-limited!
+        assert by_id["gpt-6.3-astra"].strength_rank == 1
+        assert by_id["allam-2-7b"].strength_rank == 2
+        # Live/router rank strictly puts working LIVE model #1!
+        assert by_id["allam-2-7b"].rank == 1
+        assert by_id["gpt-6.3-astra"].rank == 2

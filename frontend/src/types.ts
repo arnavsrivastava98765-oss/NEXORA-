@@ -103,6 +103,8 @@ export interface RankedModel {
   eval_score_pct?: number | null;
   eval_infra_error?: boolean;
   is_utility?: boolean;
+  strength_rank?: number;
+  strength_score?: number;
   score_breakdown?: ScoreBreakdown;
 }
 

@@ -1161,17 +1161,23 @@ class GeminiAdapter(ProviderAdapter):
                 }
             )
         low_m = payload.model.lower()
-        is_heavy_gemini = any(t in low_m for t in ("gemini-4", "gemini-3", "-pro"))
+        no_sys_inst = "antigravity" in low_m or low_m.startswith("gemma-")
+        is_heavy_gemini = any(
+            t in low_m for t in ("gemini-4", "gemini-3", "-pro", "gemma-4", "flash-latest")
+        )
         gen_cfg: dict[str, Any] = {
             "maxOutputTokens": max(payload.max_tokens, 4096) if is_heavy_gemini else payload.max_tokens,
         }
         if not is_heavy_gemini:
             gen_cfg["temperature"] = payload.temperature
+        if payload.system_prompt and no_sys_inst and contents:
+            # Models like antigravity-preview & Gemma reject developer/systemInstruction field
+            contents[0]["parts"].insert(0, {"text": f"[Instructions]\n{payload.system_prompt}\n\n"})
         body: dict[str, Any] = {
             "contents": contents,
             "generationConfig": gen_cfg,
         }
-        if payload.system_prompt:
+        if payload.system_prompt and not no_sys_inst:
             body["systemInstruction"] = {"parts": [{"text": payload.system_prompt}]}
 
         safe_model = validate_model_id(payload.model, gemini=True)
@@ -1180,7 +1186,7 @@ class GeminiAdapter(ProviderAdapter):
         emitted_text = False
         emitted_thinking = False
         try:
-            read_t = 25.0 if is_heavy_gemini else 12.0
+            read_t = 30.0 if is_heavy_gemini else 15.0
             async with _safe_client(self.settings.nexora_provider_timeout_seconds, stream_read_s=read_t) as client:
                 async with client.stream("POST", url, headers=headers, json=body) as resp:
                     if 300 <= resp.status_code < 400:

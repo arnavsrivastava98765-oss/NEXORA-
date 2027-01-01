@@ -216,8 +216,8 @@ async def probe_single_model(
     """Liveness ping preserving real errors, proper Timeout detection, and reasoning headroom."""
     low = model_id.lower()
     is_reas = is_reasoning_model(model_id)
-    eff_timeout = timeout_s if timeout_s is not None else (18.0 if is_reas else 12.0)
-    max_tok = 512 if is_reas else (256 if "inkling" in low else 48)
+    eff_timeout = timeout_s if timeout_s is not None else (25.0 if is_reas else 15.0)
+    max_tok = 768 if is_reas else (256 if "inkling" in low else 64)
 
     for attempt in range(2):
         t0 = time.monotonic()

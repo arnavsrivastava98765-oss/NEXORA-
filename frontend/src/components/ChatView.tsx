@@ -737,41 +737,50 @@ export function ChatView({
               const activeHealthTab = modelHealthFilter;
               const provList = Array.from(provCounts.entries()).sort((a, b) => b[1] - a[1]);
               const qLow = modelSearch.trim().toLowerCase();
-              const filteredModels = rankedModels.filter((rm) => {
-                if (activeHealthTab === 'utility') {
-                  if (!rm.is_utility) return false;
-                } else {
-                  if (rm.is_utility) return false;
-                  const hs = rm.health_state || 'unverified';
-                  if (activeHealthTab === 'live' && hs !== 'live') return false;
-                  if (activeHealthTab === 'unverified' && hs !== 'unverified') return false;
-                  if (activeHealthTab === 'issue' && hs !== 'cooldown' && hs !== 'dead') return false;
-                }
-                if (modelProviderFilter !== 'all' && rm.provider !== modelProviderFilter) return false;
-                if (!qLow) return true;
-                return (
-                  rm.display_name.toLowerCase().includes(qLow) ||
-                  rm.id.toLowerCase().includes(qLow) ||
-                  rm.provider.toLowerCase().includes(qLow) ||
-                  String(rm.rank) === qLow
+              const useStrengthRanking = activeHealthTab === 'all';
+              const filteredModels = rankedModels
+                .filter((rm) => {
+                  if (activeHealthTab === 'utility') {
+                    if (!rm.is_utility) return false;
+                  } else {
+                    if (rm.is_utility) return false;
+                    const hs = rm.health_state || 'unverified';
+                    if (activeHealthTab === 'live' && hs !== 'live') return false;
+                    if (activeHealthTab === 'unverified' && hs !== 'unverified') return false;
+                    if (activeHealthTab === 'issue' && hs !== 'cooldown' && hs !== 'dead') return false;
+                  }
+                  if (modelProviderFilter !== 'all' && rm.provider !== modelProviderFilter) return false;
+                  if (!qLow) return true;
+                  return (
+                    rm.display_name.toLowerCase().includes(qLow) ||
+                    rm.id.toLowerCase().includes(qLow) ||
+                    rm.provider.toLowerCase().includes(qLow) ||
+                    String(useStrengthRanking ? (rm.strength_rank ?? rm.rank) : rm.rank) === qLow
+                  );
+                })
+                .sort((a, b) =>
+                  useStrengthRanking
+                    ? (a.strength_rank ?? a.rank) - (b.strength_rank ?? b.rank)
+                    : a.rank - b.rank
                 );
-              });
               const errBadge = (k?: string | null) =>
                 k === 'quota_429'
-                  ? '429 Quota'
+                  ? '429 Limit'
                   : k === 'billing_402'
-                    ? '402 Billing'
+                    ? '402 Credits'
                     : k === 'forbidden_403'
                       ? '403 Denied'
                       : k === 'auth_401'
                         ? '401 Key'
                         : k === 'not_found_404'
                           ? '404 Dead'
-                          : k === 'timeout'
-                            ? 'Timeout'
-                            : k === 'empty'
-                              ? 'Empty'
-                              : '';
+                          : k === 'not_enabled_400'
+                            ? '400 Disabled'
+                            : k === 'timeout'
+                              ? 'Timeout'
+                              : k === 'empty'
+                                ? 'Empty'
+                                : '';
 
               return (
                 <div
@@ -785,7 +794,11 @@ export function ChatView({
                         {chatTotal} Chat Models{utilityCount > 0 ? ` · ${utilityCount} non-chat` : ''} · Ranked #1 to #{rankedModels.length}
                       </div>
                       <div className="text-[11px] text-[var(--ink-muted)]">
-                        Score 0–100 · Pinned &gt; Live &gt; Unverified &gt; Cooldown &gt; Dead
+                        {useStrengthRanking
+                          ? 'Strength Ranking · Strongest AI models first (all providers, regardless of live status)'
+                          : activeHealthTab === 'live'
+                            ? 'Live Ranking · Working right now (exact FRIDAY auto-router order)'
+                            : 'Score 0–100 · Live & reliability order'}
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5">
@@ -950,19 +963,21 @@ export function ChatView({
                               ? ` · Cap ${bd.capability} / Eval ${bd.eval} / Live ${bd.health} / Fit ${bd.fit}`
                               : '';
                             const eTag = errBadge(m.last_error_kind);
+                            const displayRank = useStrengthRanking ? (m.strength_rank ?? m.rank) : m.rank;
+                            const displayScore = useStrengthRanking ? (m.strength_score ?? m.heuristic_score) : m.heuristic_score;
                             const rankColor =
-                              m.rank === 1
+                              displayRank === 1
                                 ? '#b45309'
-                                : m.rank === 2
+                                : displayRank === 2
                                   ? '#475569'
-                                  : m.rank === 3
+                                  : displayRank === 3
                                     ? '#9a3412'
                                     : 'var(--ink-muted)';
                             return (
                               <button
                                 key={`${m.provider}:${m.id}`}
                                 type="button"
-                                title={`#${m.rank} ${m.display_name} (${m.provider}) — ${m.heuristic_score}/100 [${hs.toUpperCase()}]${tipBreakdown} · ${m.reasons.join(', ')}`}
+                                title={`#${displayRank} ${m.display_name} (${m.provider}) — ${useStrengthRanking ? 'Strength' : 'Live'} ${displayScore}/100 [${hs.toUpperCase()}]${tipBreakdown} · ${m.reasons.join(', ')}`}
                                 onClick={() => {
                                   updateActive({ provider: m.provider, model: m.id });
                                   setShowModelPicker(false);
@@ -979,9 +994,9 @@ export function ChatView({
                                   className="w-9 shrink-0 font-mono text-[11px] font-semibold tabular-nums text-right"
                                   style={{ color: rankColor }}
                                 >
-                                  #{m.rank}
+                                  #{displayRank}
                                 </span>
-                                {m.rank <= 10 ? (
+                                {displayRank <= 10 ? (
                                   <JellyOrb hue={mHue} size={22} shape="mochi" showFace={false} mood={selected ? 'ready' : 'idle'} />
                                 ) : (
                                   <span
@@ -1024,7 +1039,7 @@ export function ChatView({
                                 </div>
                                 <div className="shrink-0 text-right font-mono tabular-nums">
                                   <div className="text-[11px] font-semibold text-[var(--ink-secondary)]">
-                                    {m.heuristic_score.toFixed(1)}
+                                    {displayScore.toFixed(1)}
                                   </div>
                                   {(m.ttft_ms != null || m.avg_latency_ms != null) && (
                                     <div className="text-[9.5px] text-[var(--ink-muted)]">
