@@ -73,7 +73,7 @@ def test_providers_never_leak_secrets_and_report_untested(client: TestClient) ->
     r = client.get("/api/v1/providers")
     assert r.status_code == 200
     data = r.json()
-    assert len(data) == 11
+    assert len(data) == 12
     raw = json.dumps(data).lower()
     assert "api_key" not in raw
     by_id = {p["id"]: p for p in data}
@@ -81,6 +81,7 @@ def test_providers_never_leak_secrets_and_report_untested(client: TestClient) ->
     assert by_id["groq"]["verification_status"] == "not_configured"
     assert by_id["sarvam"]["verification_status"] == "not_configured"
     assert by_id["apinex"]["verification_status"] == "not_configured"
+    assert by_id["deepseek"]["verification_status"] == "not_configured"
     assert by_id["cloudflare"]["verification_status"] == "not_configured"
     assert by_id["openrouter"]["supports_oauth_pkce"] is True
     assert by_id["ollama"]["verification_status"] == "untested"

@@ -28,6 +28,7 @@ ProviderId = Literal[
     "gemini",
     "sarvam",
     "apinex",
+    "deepseek",
     "custom_openai",
 ]
 
@@ -722,8 +723,16 @@ class CloudflareWorkersAIAdapter(OpenAICompatibleBaseAdapter):
     secret_slot = "cloudflare"
 
     def __init__(self, settings: Settings, account_id: str = "") -> None:
+        import os as _os
+
         super().__init__(settings)
-        self._account_id = (account_id or settings.cloudflare_account_id or "").strip()
+        env_aid = ""
+        for k in ("CLOUDFLARE_ACCOUNT_ID", "CF_ACCOUNT_ID", "CLOUDFLARE_ID"):
+            v = _clean_secret_value(_os.environ.get(k, ""))
+            if v:
+                env_aid = v
+                break
+        self._account_id = (account_id or settings.cloudflare_account_id or env_aid).strip()
 
     def _base_url(self) -> str:
         import re as _re
@@ -739,21 +748,94 @@ class CloudflareWorkersAIAdapter(OpenAICompatibleBaseAdapter):
         )
 
     def status(self) -> ProviderStatus:
+        key_st = get_secret_status(self.secret_slot, self.settings)
         if not self._account_id:
+            note = (
+                "Cloudflare token IS set — just add CLOUDFLARE_ACCOUNT_ID (from dash.cloudflare.com) and Redeploy/Save."
+                if key_st.configured
+                else "10,000 free Neurons/day (no credit card). Set Account ID + API token in Settings."
+            )
             return ProviderStatus(
                 id=self.id,
                 label=self.label,
                 configured=False,
                 local=False,
                 hosted_disclosure_required=True,
-                secret_source=get_secret_status(self.secret_slot, self.settings).source,
+                secret_source=key_st.source,
                 endpoint_host="(Account ID not set)",
                 verification_status="not_configured",
-                note="10,000 free Neurons/day (no credit card). Set Account ID + API token in Settings.",
+                note=note,
             )
         st = super().status()
         st.note = "10,000 free Neurons/day (no credit card)."
         return st
+
+    def _stream_read_timeout(self, payload: ChatPayload) -> float:
+        return 25.0
+
+    async def list_models(self) -> list[ModelInfo]:
+        # Cloudflare's OpenAI compat /ai/v1/models returns 405; use native catalog endpoint instead.
+        import re as _re
+
+        aid = self._account_id
+        if not aid or not _re.fullmatch(r"[A-Za-z0-9]{16,64}", aid):
+            raise SecurityError("Invalid or missing Cloudflare Account ID.")
+        headers = self._auth_headers()
+        search_url = (
+            f"https://api.cloudflare.com/client/v4/accounts/{aid}"
+            "/ai/models/search?task=Text%20Generation&per_page=50"
+        )
+        try:
+            data = await self._get_json_with_retry(search_url, headers=headers)
+            items = data.get("result", []) if isinstance(data, dict) else []
+            out: list[ModelInfo] = []
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                mid = str(item.get("name") or "").strip()
+                if not mid or not _is_chat_candidate_id(mid):
+                    continue
+                out.append(
+                    ModelInfo(
+                        provider="cloudflare",
+                        id=mid,
+                        display_name=mid.split("/")[-1],
+                        local=False,
+                        is_free=True,
+                        capabilities_known=True,
+                    )
+                )
+            if out:
+                return out
+        except ProviderError as exc:
+            if exc.status_code not in {403, 404, 405}:
+                raise
+        return [
+            ModelInfo(
+                provider="cloudflare",
+                id="@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+                display_name="llama-3.3-70b-instruct-fp8-fast",
+                local=False,
+                is_free=True,
+                capabilities_known=True,
+            ),
+            ModelInfo(
+                provider="cloudflare",
+                id="@cf/meta/llama-3.1-8b-instruct-fast",
+                display_name="llama-3.1-8b-instruct-fast",
+                local=False,
+                is_free=True,
+                capabilities_known=True,
+            ),
+            ModelInfo(
+                provider="cloudflare",
+                id="@cf/qwen/qwen2.5-coder-32b-instruct",
+                display_name="qwen2.5-coder-32b-instruct",
+                local=False,
+                is_free=True,
+                capabilities_known=True,
+            ),
+        ]
 
 
 class OpenRouterAdapter(OpenAICompatibleBaseAdapter):
@@ -1313,6 +1395,52 @@ class ApinexAdapter(OpenAICompatibleBaseAdapter):
         return [m for m in models if _is_chat_candidate_id(m.id)]
 
 
+class DeepSeekAdapter(OpenAICompatibleBaseAdapter):
+    """First-class DeepSeek OpenAI-compatible adapter (api.deepseek.com)."""
+
+    id: ProviderId = "deepseek"
+    label = "DeepSeek"
+    secret_slot = "deepseek"
+
+    def _base_url(self) -> str:
+        return validate_remote_provider_url(self.settings.deepseek_base_url, allow_loopback_http=False)
+
+    def status(self) -> ProviderStatus:
+        st = super().status()
+        st.note = "DeepSeek direct API (api.deepseek.com · prepaid credits; separate from free web chat)."
+        return st
+
+    def _stream_read_timeout(self, payload: ChatPayload) -> float:
+        return 25.0
+
+    async def list_models(self) -> list[ModelInfo]:
+        try:
+            models = await super().list_models()
+            if models:
+                return [m for m in models if _is_chat_candidate_id(m.id)]
+        except ProviderError as exc:
+            if exc.status_code not in {404, 405, 501}:
+                raise
+        return [
+            ModelInfo(
+                provider="deepseek",
+                id="deepseek-v4-pro",
+                display_name="deepseek-v4-pro",
+                local=False,
+                context_length=128_000,
+                capabilities_known=True,
+            ),
+            ModelInfo(
+                provider="deepseek",
+                id="deepseek-flash",
+                display_name="deepseek-flash",
+                local=False,
+                context_length=128_000,
+                capabilities_known=True,
+            ),
+        ]
+
+
 def build_adapters(
     settings: Settings,
     overrides: dict[str, str] | None = None,
@@ -1329,6 +1457,7 @@ def build_adapters(
         "gemini": GeminiAdapter(settings),
         "sarvam": SarvamAdapter(settings),
         "apinex": ApinexAdapter(settings),
+        "deepseek": DeepSeekAdapter(settings),
         "custom_openai": CustomOpenAIAdapter(
             settings,
             base_url_override=ov.get("custom_openai_base_url", ""),

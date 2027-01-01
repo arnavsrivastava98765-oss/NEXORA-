@@ -66,7 +66,7 @@ _NAT64_WELL_KNOWN = ipaddress.ip_network("64:ff9b::/96")
 _NAT64_LOCAL = ipaddress.ip_network("64:ff9b:1::/48")
 
 _FILE_ATTRIBUTE_REPARSE_POINT = 0x0400
-_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9._:/-]+$")
+_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9@._:/-]+$")
 _GEMINI_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _GITHUB_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 

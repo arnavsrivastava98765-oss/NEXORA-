@@ -713,9 +713,11 @@ export function ChatView({
                                 ? 'Sarvam AI'
                                 : p === 'apinex'
                                   ? 'APInex'
-                                  : p === 'cloudflare'
-                                    ? 'Cloudflare'
-                                    : p;
+                                  : p === 'deepseek'
+                                    ? 'DeepSeek'
+                                    : p === 'cloudflare'
+                                      ? 'Cloudflare'
+                                      : p;
               const provCounts = new Map<string, number>();
               let liveCount = 0;
               let unverifiedCount = 0;

@@ -44,6 +44,7 @@ SECRET_ENV_MAP: dict[str, str] = {
     "gemini": "GEMINI_API_KEY",
     "sarvam": "SARVAM_API_KEY",
     "apinex": "APINEX_API_KEY",
+    "deepseek": "DEEPSEEK_API_KEY",
     "custom_openai": "CUSTOM_OPENAI_API_KEY",
     "brave_search": "BRAVE_SEARCH_API_KEY",
     "video_provider": "VIDEO_PROVIDER_API_KEY",
@@ -68,6 +69,22 @@ SECRET_ENV_ALIASES: dict[str, tuple[str, ...]] = {
         "SARVAM_SUBSCRIPTION_KEY",
     ),
     "apinex": ("APINEX_KEY", "APINEX_KEYS"),
+    "deepseek": (
+        "DEEPSEEK_KEY",
+        "DEEPSEEK_API_KEYS",
+        "DEEP_SEEK_API_KEY",
+        "DEEPSEEK_AI_KEY",
+        "DEEPSEEK_AI_KEYS",
+    ),
+    "cloudflare": (
+        "CLOUDFLARE_API_KEY",
+        "CLOUDFLARE_KEY",
+        "CLOUDFLARE_TOKEN",
+        "CF_API_TOKEN",
+        "CF_API_KEY",
+        "WORKERS_AI_TOKEN",
+        "CLOUDFLARE_AI_TOKEN",
+    ),
     "custom_openai": ("CUSTOM_API_KEY",),
 }
 

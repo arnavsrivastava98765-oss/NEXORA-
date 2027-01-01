@@ -89,6 +89,9 @@ class Settings(BaseSettings):
     apinex_api_key: str = ""
     apinex_base_url: str = "https://api.apinex.bond/v1"
 
+    deepseek_api_key: str = ""
+    deepseek_base_url: str = "https://api.deepseek.com"
+
     custom_openai_name: str = "Custom OpenAI-Compatible"
     custom_openai_base_url: str = ""
     custom_openai_api_key: str = ""

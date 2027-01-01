@@ -508,8 +508,22 @@ def providers_diagnostics(settings: Settings = Depends(get_settings)) -> dict[st
         "APINEX_API_KEY",
         "APINEX_KEY",
         "APINEX_KEYS",
+        "DEEPSEEK_API_KEY",
+        "DEEPSEEK_KEY",
+        "DEEPSEEK_API_KEYS",
+        "DEEP_SEEK_API_KEY",
+        "DEEPSEEK_AI_KEY",
+        "DEEPSEEK_AI_KEYS",
         "CLOUDFLARE_API_TOKEN",
+        "CLOUDFLARE_API_KEY",
+        "CLOUDFLARE_KEY",
+        "CLOUDFLARE_TOKEN",
+        "CF_API_TOKEN",
+        "CF_API_KEY",
+        "WORKERS_AI_TOKEN",
         "CLOUDFLARE_ACCOUNT_ID",
+        "CF_ACCOUNT_ID",
+        "CLOUDFLARE_ID",
         "BRAVE_SEARCH_API_KEY",
         "SEARXNG_BASE_URL",
         "E2B_API_KEY",
@@ -535,6 +549,14 @@ def providers_diagnostics(settings: Settings = Depends(get_settings)) -> dict[st
         "XAI",
         "CUSTOM",
         "CLOUDFLARE",
+        "DEEPSEEK",
+        "DEEP_SEEK",
+        "CF_",
+        "WORKERS",
+        "MISTRAL",
+        "CEREBRAS",
+        "HUGGING",
+        "HF_",
     )
     _deny_tokens = (
         "SECRET",
@@ -607,11 +629,17 @@ def get_provider_config(
     settings: Settings = Depends(get_settings),
     db: Session = Depends(get_db),
 ) -> dict[str, str]:
+    import os
+
     ov = _get_provider_overrides(db)
+    cf_env = next(
+        (os.environ.get(k, "").strip() for k in ("CLOUDFLARE_ACCOUNT_ID", "CF_ACCOUNT_ID", "CLOUDFLARE_ID") if os.environ.get(k, "").strip()),
+        "",
+    )
     return {
         "custom_openai_base_url": ov.get("custom_openai_base_url") or settings.custom_openai_base_url,
         "custom_openai_name": ov.get("custom_openai_name") or settings.custom_openai_name,
-        "cloudflare_account_id": ov.get("cloudflare_account_id") or settings.cloudflare_account_id,
+        "cloudflare_account_id": ov.get("cloudflare_account_id") or settings.cloudflare_account_id or cf_env,
     }
 
 

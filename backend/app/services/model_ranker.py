@@ -359,9 +359,11 @@ def _compute_capability_prior(model_id: str, role: RoutingRole) -> tuple[float, 
             cap -= 2.2
         label = f"Grok-{maj}.{mn}" if mn else f"Grok-{maj}"
 
-    # 6. DeepSeek (handles deepseekv4-pro, deepseekv4.1-flash-1017, deepseek-v3, deepseek-r1)
+    # 6. DeepSeek (handles deepseekv4-pro, deepseekv4.1-flash-1017, deepseek-v3, deepseek-r1, deepseek-flash)
     elif "deepseekr1" in low or "deepseek-r1" in low:
         cap, label = 33.5, "DeepSeek-R1 reasoning"
+    elif "deepseek-flash" in low:
+        cap, label = 29.5, "DeepSeek Flash"
     elif _DEEPSEEK_VER_RE.search(low):
         dm = _DEEPSEEK_VER_RE.search(low)
         maj = int(dm.group(1)) if dm else 3
