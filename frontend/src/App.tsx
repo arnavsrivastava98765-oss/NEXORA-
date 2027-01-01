@@ -63,20 +63,105 @@ export default function App() {
   const [authLocked, setAuthLocked] = useState(false);
   const [passcodeInput, setPasscodeInput] = useState('');
   const [oauthMsg, setOauthMsg] = useState<string | null>(null);
+  const [modelsRefreshing, setModelsRefreshing] = useState(false);
+  const [modelsStatus, setModelsStatus] = useState<string | null>(null);
   const bootedRef = useRef(false);
+  const autoProbingRef = useRef(false);
+
+  const autoProbeNewProviders = async (
+    models: RankedModel[],
+    untestedProviders: string[],
+    mode: RoutingMode
+  ) => {
+    if (autoProbingRef.current || untestedProviders.length === 0) return;
+    const key = `nexora_autoprobed:${[...untestedProviders].sort().join(',')}`;
+    try {
+      if (window.sessionStorage.getItem(key) === '1') return;
+    } catch {
+      // ignore storage errors
+    }
+    autoProbingRef.current = true;
+    const targetSet = new Set(untestedProviders);
+    const excludeKeys = models
+      .filter((m) => !targetSet.has(m.provider))
+      .map((m) => `${m.provider}:${m.id}`);
+    setModelsStatus(`Auto-testing ${untestedProviders.join(', ')}…`);
+    let addedLive = 0;
+    try {
+      for (let wave = 0; wave < 4; wave += 1) {
+        const res = await apiFetch<{
+          live_count?: number;
+          scanned_keys?: string[];
+          results?: Array<{ provider: string; model: string; ok?: boolean }>;
+        }>('/models/probe', {
+          method: 'POST',
+          body: JSON.stringify({
+            routing_mode: mode,
+            per_provider: 2,
+            max_total: 4,
+            include_live: false,
+            exclude_keys: excludeKeys,
+          }),
+        });
+        const items = res.results || [];
+        if (items.length === 0) break;
+        for (const it of items) {
+          excludeKeys.push(`${it.provider}:${it.model}`);
+        }
+        addedLive += Number(res.live_count || 0);
+      }
+      try {
+        window.sessionStorage.setItem(key, '1');
+      } catch {
+        // ignore storage errors
+      }
+      const refreshed = await apiFetch<{ models: RankedModel[] }>(
+        `/models/ranked?role=CHAT&mode=${mode}&refresh=false`
+      );
+      setRankedModels(refreshed.models);
+      setModelsStatus(
+        addedLive > 0
+          ? `Auto-connected ${untestedProviders.join(', ')} · +${addedLive} live`
+          : `Auto-checked ${untestedProviders.join(', ')}`
+      );
+    } catch {
+      setModelsStatus(null);
+    } finally {
+      autoProbingRef.current = false;
+    }
+  };
 
   const loadModels = async (mode: RoutingMode = prefs.routing_mode, refresh = false) => {
+    if (refresh) setModelsRefreshing(true);
     try {
-      const res = await apiFetch<{ models: RankedModel[]; errors?: Record<string, string> }>(
-        `/models/ranked?role=CHAT&mode=${mode}&refresh=${refresh ? 'true' : 'false'}`
-      );
+      const res = await apiFetch<{
+        models: RankedModel[];
+        errors?: Record<string, string>;
+        untested_providers?: string[];
+      }>(`/models/ranked?role=CHAT&mode=${mode}&refresh=${refresh ? 'true' : 'false'}`);
       setRankedModels(res.models);
-      const errEntries = Object.entries(res.errors || {});
-      if (errEntries.length > 0 && refresh) {
-        setOauthMsg(errEntries.map(([k, v]) => `${k}: ${v}`).join(' · '));
+      const isCloud = Boolean(session?.cloud_mode);
+      const errEntries = Object.entries(res.errors || {}).filter(
+        ([pid]) => !(isCloud && pid === 'ollama')
+      );
+      if (refresh) {
+        const liveCount = res.models.filter((m) => m.health_state === 'live').length;
+        setModelsStatus(
+          errEntries.length > 0
+            ? `Refreshed · ${res.models.length} models (${liveCount} live) · ${errEntries.length} key notice`
+            : `Refreshed · ${res.models.length} models (${liveCount} live)`
+        );
+      }
+      const untested = (res.untested_providers || []).filter(
+        (pid) => !(isCloud && pid === 'ollama')
+      );
+      if (untested.length > 0) {
+        void autoProbeNewProviders(res.models, untested, mode);
       }
     } catch {
-      // No configured providers yet — handled quietly in UI
+      if (refresh) setModelsStatus('Could not refresh models — please retry.');
+    } finally {
+      if (refresh) setModelsRefreshing(false);
     }
   };
 
@@ -268,6 +353,8 @@ export default function App() {
               onChangeRoutingMode={handleRoutingMode}
               rankedModels={rankedModels}
               onRefreshModels={() => loadModels(prefs.routing_mode, true)}
+              modelsRefreshing={modelsRefreshing}
+              modelsStatus={modelsStatus}
               onOpenSettings={() => setSection('settings')}
             />
           )}

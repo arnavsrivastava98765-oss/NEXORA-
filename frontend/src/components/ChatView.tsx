@@ -94,6 +94,8 @@ interface ChatViewProps {
   onChangeRoutingMode: (mode: RoutingMode) => void;
   rankedModels: RankedModel[];
   onRefreshModels: () => void;
+  modelsRefreshing?: boolean;
+  modelsStatus?: string | null;
   onOpenSettings: () => void;
 }
 
@@ -104,6 +106,8 @@ export function ChatView({
   onChangeRoutingMode,
   rankedModels,
   onRefreshModels,
+  modelsRefreshing = false,
+  modelsStatus = null,
   onOpenSettings,
 }: ChatViewProps) {
   const [convs, setConvs] = useState<ConversationSummary[]>([]);
@@ -803,6 +807,9 @@ export function ChatView({
                           : activeHealthTab === 'live'
                             ? 'Live Ranking · Working right now (exact FRIDAY auto-router order)'
                             : 'Score 0–100 · Live & reliability order'}
+                        {modelsStatus && (
+                          <span className="ml-2 text-emerald-700 font-medium">· {modelsStatus}</span>
+                        )}
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5">
@@ -819,9 +826,10 @@ export function ChatView({
                       <button
                         type="button"
                         onClick={onRefreshModels}
-                        className="focus-ring btn-quiet inline-flex items-center gap-1 px-2.5 py-1 text-[11px]"
+                        disabled={modelsRefreshing}
+                        className="focus-ring btn-quiet inline-flex items-center gap-1 px-2.5 py-1 text-[11px] disabled:opacity-60"
                       >
-                        <RefreshCw className="w-3 h-3" /> Refresh
+                        <RefreshCw className={`w-3 h-3 ${modelsRefreshing ? 'animate-spin' : ''}`} /> {modelsRefreshing ? 'Refreshing' : 'Refresh'}
                       </button>
                       <button
                         type="button"

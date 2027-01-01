@@ -411,6 +411,7 @@ async def probe_all_providers(
         tripped = False
         quota_hits = 0
         billing_hits = 0
+        forbidden_hits = 0
         for item in items:
             res = await probe_single_model(ad, item.id)
             bucket_results.append(res)
@@ -428,9 +429,15 @@ async def probe_all_providers(
                     is_probe=True,
                 )
             if not res["ok"]:
-                if err_kind in _PROVIDER_STOP_KINDS:
+                if err_kind == "auth_401":
                     tripped = True
                     break
+                if err_kind == "forbidden_403":
+                    forbidden_hits += 1
+                    # Vertex Express Mode returns 403 on individual gated models while flagships are LIVE
+                    if pid != "gemini_cloud" or forbidden_hits >= 2:
+                        tripped = True
+                        break
                 if err_kind == "billing_402":
                     billing_hits += 1
                     # Require 2 hits on Sarvam so one billed model doesn't block unbilled ones

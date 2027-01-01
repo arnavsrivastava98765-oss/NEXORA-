@@ -240,6 +240,21 @@ class OllamaAdapter(ProviderAdapter):
     def status(self) -> ProviderStatus:
         try:
             url = self._validate_policy()
+            from urllib.parse import urlparse
+
+            host = (urlparse(url).hostname or "").lower()
+            if self.settings.is_vercel and not self.settings.ollama_allow_remote and host in {"127.0.0.1", "localhost", "::1"}:
+                return ProviderStatus(
+                    id=self.id,
+                    label=self.label,
+                    configured=False,
+                    local=True,
+                    hosted_disclosure_required=False,
+                    secret_source="none",
+                    endpoint_host=url,
+                    verification_status="not_configured",
+                    note="Local-only runtime (unavailable on cloud deployments).",
+                )
             return ProviderStatus(
                 id=self.id,
                 label=self.label,
@@ -733,6 +748,14 @@ class CloudflareWorkersAIAdapter(OpenAICompatibleBaseAdapter):
             if v:
                 env_aid = v
                 break
+        if not env_aid:
+            for raw_k, raw_v in _os.environ.items():
+                ku = raw_k.upper()
+                if (("CLOUDFLARE" in ku or "CF_" in ku) and ("ACCOUNT" in ku or ku.endswith("_ID"))):
+                    cleaned = _clean_secret_value(raw_v)
+                    if cleaned and len(cleaned) >= 16:
+                        env_aid = cleaned
+                        break
         self._account_id = (account_id or settings.cloudflare_account_id or env_aid).strip()
 
     def _base_url(self) -> str:
@@ -1595,6 +1618,13 @@ class GeminiCloudAdapter(GeminiAdapter):
                             if idx == 0 and resp.status_code in {400, 401, 403, 404}:
                                 last_err = perr
                                 continue
+                            if idx == 1 and last_err is not None:
+                                keep_status = last_err.status_code if last_err.status_code in {400, 404} else perr.status_code
+                                raise ProviderError(
+                                    f"Vertex: {last_err} | Gemini fallback: {perr}",
+                                    provider=self.id,
+                                    status_code=keep_status,
+                                )
                             raise perr
                         async for raw_line in resp.aiter_lines():
                             kind, val = parse_sse_lines(raw_line)

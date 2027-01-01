@@ -29,6 +29,7 @@ from app.core.logging import redact_string
 from app.core.secrets import (
     SECRET_ENV_MAP,
     delete_secret_from_keyring,
+    get_matched_env_name,
     get_secret_status,
     set_secret_in_keyring,
     use_request_secrets,
@@ -611,6 +612,23 @@ def providers_diagnostics(settings: Settings = Depends(get_settings)) -> dict[st
             or settings.nexora_database_url
         ),
         "env_present": {k: v for k, v in present.items() if v},
+        "matched_slots": {
+            slot: get_matched_env_name(slot, settings)
+            for slot in (
+                "nvidia",
+                "groq",
+                "openai",
+                "gemini",
+                "gemini_cloud",
+                "sarvam",
+                "apinex",
+                "deepseek",
+                "cloudflare",
+                "openrouter",
+                "anthropic",
+                "custom_openai",
+            )
+        },
         "provider_env_name_hints": sorted(provider_env_names_nonempty),
         "empty_provider_env_names": sorted(provider_env_names_empty),
         "env_missing_core": [
@@ -841,6 +859,8 @@ async def get_ranked_models(
     all_models: list[ModelInfo] = []
     errors: dict[str, str] = {}
     for pid, ad in adapters.items():
+        if pid == "ollama" and settings.is_vercel and not settings.ollama_allow_remote:
+            continue
         if not ad.status().configured:
             continue
         models, err = await _discover_for_provider(ad, force=refresh)
@@ -852,6 +872,15 @@ async def get_ranked_models(
     raw_ov = overrides.get(role)
     role_ov = (str(raw_ov[0]), str(raw_ov[1])) if isinstance(raw_ov, list) and len(raw_ov) == 2 else None
     ranked = rank_models_for_role(all_models, role, db, mode=mode, role_override=role_ov)
+    health_summary = provider_health_summary(db, ranked)
+    untested_providers = [
+        str(ph["provider"])
+        for ph in health_summary
+        if ph.get("unverified", 0) > 0
+        and ph.get("live", 0) == 0
+        and ph.get("cooldown", 0) == 0
+        and ph.get("dead", 0) == 0
+    ]
     return {
         "role": role,
         "mode": mode,
@@ -860,7 +889,8 @@ async def get_ranked_models(
             "Ordered strictly: Pinned > LIVE > Unverified > Cooldown > Dead."
         ),
         "errors": errors,
-        "provider_health": provider_health_summary(db, ranked),
+        "untested_providers": untested_providers,
+        "provider_health": health_summary,
         "count": len(ranked),
         "models": [r.__dict__ for r in ranked],
     }
@@ -2633,7 +2663,9 @@ async def trigger_model_probe(
     adapters = build_adapters(settings, _get_provider_overrides(db))
     discovered: list[ModelInfo] = []
     with use_request_secrets(user_secrets):
-        for ad in adapters.values():
+        for pid, ad in adapters.items():
+            if pid == "ollama" and settings.is_vercel and not settings.ollama_allow_remote:
+                continue
             if ad.status().configured:
                 models, _ = await _discover_for_provider(ad, force=False, bypass_cache=bool(user_secrets))
                 discovered.extend(models)
@@ -2671,7 +2703,9 @@ async def trigger_model_benchmarks(
     adapters = build_adapters(settings, _get_provider_overrides(db))
     discovered: list[ModelInfo] = []
     with use_request_secrets(user_secrets):
-        for ad in adapters.values():
+        for pid, ad in adapters.items():
+            if pid == "ollama" and settings.is_vercel and not settings.ollama_allow_remote:
+                continue
             if ad.status().configured:
                 models, _ = await _discover_for_provider(ad, force=False, bypass_cache=bool(user_secrets))
                 discovered.extend(models)

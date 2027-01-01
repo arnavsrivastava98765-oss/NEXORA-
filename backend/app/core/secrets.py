@@ -125,8 +125,10 @@ def _clean_secret_value(raw: str) -> str:
 
 # Safe fuzzy env-name matching so slight naming typos (e.g. GROQ_API_KEYS, GEMINI_CLOUDAPIKEY)
 # auto-connect immediately without waiting for code changes. Zero secret values ever logged.
-_SLOT_FUZZY_MATCHERS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
-    "gemini_cloud": (("GEMINI", "CLOUD"), ("VERTEX",)),
+_SLOT_FUZZY_MATCHERS: dict[str, tuple[tuple[str, ...], ...]] = {
+    "gemini_cloud": (("GEMINI", "CLOUD"), ("VERTEX",), ("GCP", "GEMINI"), ("GOOGLE", "CLOUD", "API")),
+    "gemini": (("GEMINI",), ("GOOGLE_GEMINI",), ("GOOGLE_AI",)),
+    "openai": (("OPENAI",), ("OPEN_AI",)),
     "nvidia": (("NVIDIA",),),
     "groq": (("GROQ",),),
     "openrouter": (("OPENROUTER",), ("OPEN_ROUTER",)),
@@ -135,6 +137,10 @@ _SLOT_FUZZY_MATCHERS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "apinex": (("APINEX",),),
     "deepseek": (("DEEPSEEK",), ("DEEP_SEEK",)),
     "cloudflare": (("CLOUDFLARE",), ("CF_API",)),
+}
+_SLOT_FUZZY_EXCLUDE: dict[str, tuple[str, ...]] = {
+    "gemini": ("CLOUD", "VERTEX", "GCP"),
+    "openai": ("CUSTOM_",),
 }
 _FUZZY_DENY = (
     "SECRET",
@@ -152,20 +158,44 @@ _FUZZY_DENY = (
 )
 
 
-def _find_fuzzy_env_secret(slot: str) -> str:
+def _find_fuzzy_env_match(slot: str) -> tuple[str, str] | None:
     groups = _SLOT_FUZZY_MATCHERS.get(slot)
     if not groups:
-        return ""
+        return None
+    slot_deny = _SLOT_FUZZY_EXCLUDE.get(slot, ())
     for raw_k, raw_v in os.environ.items():
         ku = raw_k.upper()
         if any(d in ku for d in _FUZZY_DENY):
             continue
+        if slot_deny and any(d in ku for d in slot_deny):
+            continue
         if any(all(tok in ku for tok in grp) for grp in groups):
-            # Avoid matching generic GEMINI_API_KEY for gemini_cloud or vice versa
             cleaned = _clean_secret_value(raw_v)
             if cleaned:
-                return cleaned
-    return ""
+                return raw_k, cleaned
+    return None
+
+
+def _find_fuzzy_env_secret(slot: str) -> str:
+    found = _find_fuzzy_env_match(slot)
+    return found[1] if found else ""
+
+
+def get_matched_env_name(name: str, settings: Settings) -> str | None:
+    """Return ONLY the env var name matched for a slot (never returns any secret value)."""
+    env_key = SECRET_ENV_MAP.get(name)
+    if not env_key:
+        return None
+    if _clean_secret_value(os.environ.get(env_key, "")):
+        return env_key
+    cfg_val = _clean_secret_value(str(getattr(settings, env_key.lower(), "") or ""))
+    if cfg_val:
+        return f"settings:{env_key}"
+    for alias in SECRET_ENV_ALIASES.get(name, ()):
+        if _clean_secret_value(os.environ.get(alias, "")):
+            return alias
+    fuzzy = _find_fuzzy_env_match(name)
+    return fuzzy[0] if fuzzy else None
 
 
 def get_secret(name: str, settings: Settings) -> tuple[str | None, SecretSource]:
