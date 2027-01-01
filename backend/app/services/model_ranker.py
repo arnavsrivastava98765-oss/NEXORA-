@@ -123,6 +123,7 @@ _COLD_START_UNRESPONSIVE_NVIDIA = frozenset(
 )
 
 _DEAD_ERROR_KINDS = frozenset({"not_found_404", "auth_401", "billing_402", "forbidden_403"})
+_PER_MODEL_429_PROVIDERS = frozenset({"gemini", "openai", "nvidia", "groq"})
 _PROVIDER_TRIP_KINDS = frozenset({"auth_401", "billing_402", "forbidden_403", "quota_429"})
 
 
@@ -203,14 +204,14 @@ def classify_error_kind(
         return "not_found_404", 404, 86400
     if code == 401 or "unauthorized" in msg or "invalid api key" in msg or "authentication" in msg:
         return "auth_401", 401, 21600
-    if code == 402 or "insufficient_quota" in msg or "billing" in msg or "payment required" in msg:
-        return "billing_402", 402, 21600
     if code == 403 or "denied access" in msg or "forbidden" in msg:
         return "forbidden_403", 403, 21600
-    if code == 429 or "rate limit" in msg or "too many requests" in msg or "quota" in msg:
+    if code == 429 or "rate limit" in msg or "too many requests" in msg:
         cd = 300 if consecutive_failures <= 1 else (900 if consecutive_failures == 2 else 3600)
         return "quota_429", 429, cd
-    if "timeout" in msg or "timed out" in msg or "readtimeout" in msg:
+    if code == 402 or "insufficient_quota" in msg or "billing" in msg or "payment required" in msg:
+        return "billing_402", 402, 21600
+    if "timeouterror" in msg or "timeout" in msg or "timed out" in msg or "readtimeout" in msg:
         return "timeout", code, 120 if consecutive_failures <= 1 else 600
     if "empty response" in msg or "no answer text" in msg or "exhausted max_tokens" in msg:
         return "empty", code, 180
@@ -541,13 +542,20 @@ def record_provider_outcome(
             row.last_error_kind = None
             row.last_error_message = None
         elif error_kind in _PROVIDER_TRIP_KINDS:
+            # Per-model 429 providers (Gemini/OpenAI/NVIDIA/Groq) must NOT trip a global breaker on 429!
+            if error_kind == "quota_429" and provider in _PER_MODEL_429_PROVIDERS:
+                return
             row.consecutive_quota_errors += 1
             row.last_error_kind = error_kind
             row.last_error_message = safe_msg
-            if error_kind in {"auth_401", "billing_402", "forbidden_403"}:
+            if error_kind in {"auth_401", "forbidden_403"}:
                 row.cooldown_until = now + timedelta(minutes=60)
+            elif error_kind == "billing_402":
+                # Require 2 hits on Sarvam so one billed ID doesn't hide non-billed models
+                if provider != "sarvam" or row.consecutive_quota_errors >= 2:
+                    row.cooldown_until = now + timedelta(minutes=60)
             elif row.consecutive_quota_errors >= 2:
-                # 2× quota 429 trips provider/tier breaker (5m -> 15m -> 60m)
+                # 2× quota 429 trips non-per-model gateway breaker (5m -> 15m -> 60m)
                 mins = 5 if row.consecutive_quota_errors == 2 else (15 if row.consecutive_quota_errors == 3 else 60)
                 row.cooldown_until = now + timedelta(minutes=mins)
         try:
@@ -665,27 +673,29 @@ def effective_health_state(
     *,
     now: datetime | None = None,
 ) -> tuple[HealthState, str | None, str | None]:
-    """Resolve effective live state right now, auto-recovering expired cooldowns."""
+    """
+    Resolve effective live state right now:
+    - An already-proven LIVE model is NEVER masked by a sibling's 429/provider cooldown!
+    - Expired cooldowns automatically recover back to unverified so top models retry.
+    """
     ref = now or _utcnow()
+    if metric is not None:
+        cd = _as_utc(metric.cooldown_until)
+        st = (metric.health_state or "unverified").lower()
+        if st == "live" or (metric.success_count > 0 and st not in {"dead", "cooldown"}):
+            return "live", None, None
+        if st == "dead":
+            if cd and cd <= ref:
+                return "unverified", None, metric.last_error_kind
+            return "dead", cd.isoformat() if cd else None, metric.last_error_kind
+        if st == "cooldown":
+            if cd and cd <= ref:
+                return "unverified", None, metric.last_error_kind
+            return "cooldown", cd.isoformat() if cd else None, metric.last_error_kind
     if prov_health is not None and prov_health.cooldown_until is not None:
         pcd = _as_utc(prov_health.cooldown_until)
         if pcd and pcd > ref:
             return "cooldown", pcd.isoformat(), prov_health.last_error_kind
-    if metric is None:
-        return "unverified", None, None
-    cd = _as_utc(metric.cooldown_until)
-    st = (metric.health_state or "unverified").lower()
-    if st == "dead":
-        if cd and cd <= ref:
-            return "unverified", None, metric.last_error_kind
-        return "dead", cd.isoformat() if cd else None, metric.last_error_kind
-    if st == "cooldown":
-        if cd and cd <= ref:
-            # Auto-recover after cooldown expires so top models lead again!
-            return "unverified", None, metric.last_error_kind
-        return "cooldown", cd.isoformat() if cd else None, metric.last_error_kind
-    if st == "live" or metric.success_count > 0:
-        return "live", None, None
     return "unverified", None, None
 
 

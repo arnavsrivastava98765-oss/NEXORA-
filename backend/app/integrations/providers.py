@@ -636,12 +636,15 @@ class NvidiaNimAdapter(OpenAICompatibleBaseAdapter):
         return st
 
     def _extra_body(self, payload: ChatPayload) -> dict[str, Any]:
-        # Disable hidden chain-of-thought on fast interactive CHAT turns for tested families (~750ms TTFB)
+        # Disable hidden chain-of-thought on fast interactive CHAT/probe turns for reasoning families
         if payload.extra.get("fast_chat"):
             low = payload.model.lower()
-            if low.startswith(("qwen/", "nvidia/nemotron-", "thinkingmachines/")):
+            if low.startswith(("qwen/", "nvidia/nemotron-", "thinkingmachines/", "z-ai/", "stepfun-ai/", "minimaxai/")):
                 return {"chat_template_kwargs": {"enable_thinking": False}}
         return {}
+
+    def _stream_read_timeout(self, payload: ChatPayload) -> float:
+        return 25.0
 
     async def list_models(self) -> list[ModelInfo]:
         models = await super().list_models()
@@ -680,7 +683,7 @@ class GroqAdapter(OpenAICompatibleBaseAdapter):
         return body
 
     def _stream_read_timeout(self, payload: ChatPayload) -> float:
-        return 20.0
+        return 25.0
 
     def _auth_headers(self) -> dict[str, str]:
         key, _ = get_secret(self.secret_slot, self.settings)
@@ -1249,6 +1252,9 @@ class SarvamAdapter(OpenAICompatibleBaseAdapter):
         st.note = "India's flagship Sarvam AI (sarvam-105b · English, Hinglish & Indian languages)."
         return st
 
+    def _stream_read_timeout(self, payload: ChatPayload) -> float:
+        return 25.0
+
     async def list_models(self) -> list[ModelInfo]:
         try:
             models = await super().list_models()
@@ -1294,7 +1300,7 @@ class ApinexAdapter(OpenAICompatibleBaseAdapter):
         return st
 
     def _stream_read_timeout(self, payload: ChatPayload) -> float:
-        return 20.0
+        return 25.0
 
     async def list_models(self) -> list[ModelInfo]:
         models = await super().list_models()

@@ -70,11 +70,11 @@ export function BenchmarkPanel({ routingMode }: { routingMode: RoutingMode }) {
           method: 'POST',
           body: JSON.stringify({
             routing_mode: routingMode,
-            per_provider: 4,
-            max_total: 20,
+            per_provider: 6,
+            max_total: 24,
             exclude_keys: Array.from(seen),
             blocked_buckets: Array.from(blocked),
-            include_live: true,
+            include_live: false,
           }),
         });
         if (res.provider_health) setProvHealth(res.provider_health);
@@ -129,7 +129,7 @@ export function BenchmarkPanel({ routingMode }: { routingMode: RoutingMode }) {
     try {
       const fresh = await apiFetch<BenchmarkResult[]>('/models/benchmarks/run', {
         method: 'POST',
-        body: JSON.stringify({ routing_mode: routingMode, max_models: 6 }),
+        body: JSON.stringify({ routing_mode: routingMode, max_models: 12 }),
       });
       setResults((prev) => {
         const map = new Map(prev.map((r) => [`${r.provider}:${r.model}`, r]));

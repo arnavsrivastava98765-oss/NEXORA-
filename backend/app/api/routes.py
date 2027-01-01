@@ -2551,13 +2551,13 @@ def delete_memory_route(
 
 class BenchmarkRunRequest(BaseModel):
     routing_mode: RoutingMode = "all"
-    max_models: int = Field(default=6, ge=1, le=12)
+    max_models: int = Field(default=8, ge=1, le=12)
 
 
 class ProbeRunRequest(BaseModel):
     routing_mode: RoutingMode = "all"
-    per_provider: int = Field(default=3, ge=1, le=8)
-    max_total: int = Field(default=24, ge=1, le=36)
+    per_provider: int = Field(default=5, ge=1, le=10)
+    max_total: int = Field(default=28, ge=1, le=40)
     exclude_keys: list[str] = Field(default_factory=list, max_length=2000)
     blocked_buckets: list[str] = Field(default_factory=list, max_length=100)
     include_live: bool = False

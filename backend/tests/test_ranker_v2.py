@@ -165,28 +165,28 @@ def test_dynamic_benchmark_tasks_grade_properly() -> None:
 async def test_wave_scanner_short_circuits_and_completes_catalog(tmp_settings: Settings) -> None:
     eng, sf = init_db(tmp_settings)
     Base.metadata.create_all(bind=eng)
-    models = [
-        *[ModelInfo(provider="openai", id=f"gpt-6-{i}", display_name=f"GPT-6-{i}", local=False) for i in range(10)],
+    # Wave 1: apinex:paid trips on billing_402 and skips the remaining 9 instantly!
+    models_b = [
+        *[ModelInfo(provider="apinex", id=f"claude-paid-{i}", display_name=f"Claude-{i}", local=False) for i in range(10)],
         *[ModelInfo(provider="groq", id=f"groq-m-{i}", display_name=f"Groq-{i}", local=False) for i in range(3)],
     ]
     with sf() as db:
-        ranked = rank_models_for_role(models, "CHAT", db)
+        ranked_b = rank_models_for_role(models_b, "CHAT", db)
 
-    ad_openai = _StubAdapter("openai", fail_msg="openai rate limit reached (HTTP 429).")
+    ad_paid = _StubAdapter("apinex", fail_msg="apinex returned HTTP 402: balance required.")
     ad_groq = _StubAdapter("groq", reply="OK")
-    ads = {"openai": ad_openai, "groq": ad_groq}
+    ads = {"apinex": ad_paid, "groq": ad_groq}
 
-    # Wave 1: openai trips after 2x 429 and skips the remaining 8 instantly!
-    w1 = await probe_all_providers(ranked, ads, sf, per_provider=2, max_total=10, include_live=True)
-    assert ad_openai.calls == 2
+    w1 = await probe_all_providers(ranked_b, ads, sf, per_provider=2, max_total=10, include_live=True)
+    assert ad_paid.calls == 1
     assert w1["live_count"] == 2
-    assert "openai:default" in w1["blocked_buckets"]
-    assert len(w1["skipped_keys"]) == 8
+    assert "apinex:paid" in w1["blocked_buckets"]
+    assert len(w1["skipped_keys"]) == 9
     assert w1["remaining_count"] == 1
 
     # Wave 2: picks up the last Groq model and finishes 100% of catalog
     w2 = await probe_all_providers(
-        ranked,
+        ranked_b,
         ads,
         sf,
         per_provider=2,
@@ -198,3 +198,19 @@ async def test_wave_scanner_short_circuits_and_completes_catalog(tmp_settings: S
     assert w2["probed_count"] == 1
     assert w2["live_count"] == 1
     assert w2["remaining_count"] == 0
+
+
+def test_live_model_never_masked_by_sibling_429(tmp_settings: Settings) -> None:
+    eng, sf = init_db(tmp_settings)
+    Base.metadata.create_all(bind=eng)
+    models = [
+        ModelInfo(provider="gemini", id="gemini-4-hydrogen", display_name="Hydrogen", local=False),
+        ModelInfo(provider="gemini", id="gemini-pro-latest", display_name="Pro", local=False),
+    ]
+    with sf() as db:
+        record_model_outcome(db, "gemini", "gemini-4-hydrogen", success=True, latency_ms=1200, ttft_ms=800)
+        record_model_outcome(db, "gemini", "gemini-pro-latest", success=False, error_message="HTTP 429 rate limit")
+        ranked = rank_models_for_role(models, "CHAT", db)
+        by_id = {r.id: r for r in ranked}
+        assert by_id["gemini-4-hydrogen"].health_state == "live"
+        assert by_id["gemini-pro-latest"].health_state == "cooldown"

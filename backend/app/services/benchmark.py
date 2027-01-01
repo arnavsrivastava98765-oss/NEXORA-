@@ -28,7 +28,8 @@ SUITE_VERSION = 2
 _INFRA_ABORT_KINDS = frozenset(
     {"quota_429", "auth_401", "billing_402", "forbidden_403", "not_found_404", "timeout", "server_5xx", "empty"}
 )
-_PROVIDER_STOP_KINDS = frozenset({"auth_401", "billing_402", "forbidden_403"})
+_PER_MODEL_429_PROVIDERS = frozenset({"gemini", "openai", "nvidia", "groq"})
+_PROVIDER_STOP_KINDS = frozenset({"auth_401", "forbidden_403"})
 
 
 def build_benchmark_tasks(seed: int | None = None) -> list[dict[str, Any]]:
@@ -210,77 +211,120 @@ async def probe_single_model(
     adapter: ProviderAdapter,
     model_id: str,
     *,
-    timeout_s: float = 10.0,
+    timeout_s: float | None = None,
 ) -> dict[str, Any]:
-    """Tiny liveness ping to verify whether a model actually exists and replies right now."""
-    t0 = time.monotonic()
-    ttft: int | None = None
-    chunks: list[str] = []
-    max_tok = 256 if is_reasoning_model(model_id) else 24
-    try:
-        async def _ping() -> None:
-            nonlocal ttft
-            async for ch in adapter.stream_chat(
-                ChatPayload(
-                    model=model_id,
-                    messages=[{"role": "user", "content": "Reply with OK only."}],
-                    system_prompt="Reply with the single word OK.",
-                    temperature=0.0,
-                    max_tokens=max_tok,
-                    extra={"fast_chat": True},
-                )
-            ):
-                if ch.error:
-                    raise ProviderError(ch.error, provider=adapter.id)
-                if ch.delta:
-                    if ttft is None:
-                        ttft = int((time.monotonic() - t0) * 1000)
-                    chunks.append(ch.delta)
+    """Liveness ping preserving real errors, proper Timeout detection, and reasoning headroom."""
+    low = model_id.lower()
+    is_reas = is_reasoning_model(model_id)
+    eff_timeout = timeout_s if timeout_s is not None else (18.0 if is_reas else 12.0)
+    max_tok = 512 if is_reas else (256 if "inkling" in low else 48)
 
-        await asyncio.wait_for(_ping(), timeout=timeout_s)
-        dur = int((time.monotonic() - t0) * 1000)
-        text = "".join(chunks).strip()
-        if not text:
+    for attempt in range(2):
+        t0 = time.monotonic()
+        ttft: int | None = None
+        chunks: list[str] = []
+        try:
+            async def _ping(start_t: float = t0, buf: list[str] = chunks) -> None:
+                nonlocal ttft
+                async for ch in adapter.stream_chat(
+                    ChatPayload(
+                        model=model_id,
+                        messages=[{"role": "user", "content": "Reply with OK only."}],
+                        system_prompt="Reply with the single word OK.",
+                        temperature=0.0,
+                        max_tokens=max_tok,
+                        extra={"fast_chat": True},
+                    )
+                ):
+                    if ch.error:
+                        raise ProviderError(ch.error, provider=adapter.id)
+                    if ch.delta:
+                        if ttft is None:
+                            ttft = int((time.monotonic() - start_t) * 1000)
+                        buf.append(ch.delta)
+
+            await asyncio.wait_for(_ping(), timeout=eff_timeout)
+            dur = int((time.monotonic() - t0) * 1000)
+            text = "".join(chunks).strip()
+            if not text:
+                if attempt == 0:
+                    await asyncio.sleep(0.8)
+                    continue
+                return {
+                    "provider": adapter.id,
+                    "model": model_id,
+                    "ok": False,
+                    "health_state": "cooldown",
+                    "error_kind": "empty",
+                    "latency_ms": dur,
+                    "ttft_ms": ttft,
+                    "tps": None,
+                    "detail": "Empty response",
+                }
+            est_tokens = max(1, len(text) / 4.0)
+            gen_s = max(0.05, (dur - (ttft or 0)) / 1000.0)
+            tps = round(est_tokens / gen_s, 1) if dur > (ttft or 0) else None
+            return {
+                "provider": adapter.id,
+                "model": model_id,
+                "ok": True,
+                "health_state": "live",
+                "error_kind": None,
+                "latency_ms": dur,
+                "ttft_ms": ttft or dur,
+                "tps": tps,
+                "detail": f"LIVE ({ttft or dur}ms)",
+            }
+        except TimeoutError:
+            dur = int((time.monotonic() - t0) * 1000)
             return {
                 "provider": adapter.id,
                 "model": model_id,
                 "ok": False,
                 "health_state": "cooldown",
-                "error_kind": "empty",
+                "error_kind": "timeout",
                 "latency_ms": dur,
-                "ttft_ms": ttft,
+                "ttft_ms": None,
                 "tps": None,
-                "detail": "Empty response",
+                "detail": f"Timed out after {int(eff_timeout)}s",
             }
-        est_tokens = max(1, len(text) / 4.0)
-        gen_s = max(0.05, (dur - (ttft or 0)) / 1000.0)
-        tps = round(est_tokens / gen_s, 1) if dur > (ttft or 0) else None
-        return {
-            "provider": adapter.id,
-            "model": model_id,
-            "ok": True,
-            "health_state": "live",
-            "error_kind": None,
-            "latency_ms": dur,
-            "ttft_ms": ttft or dur,
-            "tps": tps,
-            "detail": f"LIVE ({ttft or dur}ms)",
-        }
-    except Exception as exc:
-        dur = int((time.monotonic() - t0) * 1000)
-        safe_err = redact_string(str(exc))[:180]
-        err_kind, _code, _cd = classify_error_kind(safe_err)
-        return {
-            "provider": adapter.id,
-            "model": model_id,
-            "ok": False,
-            "health_state": "dead" if err_kind in {"not_found_404", "auth_401", "billing_402", "forbidden_403"} else "cooldown",
-            "error_kind": err_kind,
-            "latency_ms": dur,
-            "ttft_ms": None,
-            "tps": None,
-            "detail": error_kind_label(err_kind) or safe_err,
-        }
+        except Exception as exc:
+            dur = int((time.monotonic() - t0) * 1000)
+            raw_txt = str(exc).strip() or type(exc).__name__
+            safe_err = redact_string(raw_txt)[:220]
+            err_kind, _code, _cd = classify_error_kind(safe_err)
+            if err_kind == "server_5xx" and attempt == 0:
+                await asyncio.sleep(1.2)
+                continue
+            # Always preserve the exact raw error text when generic or informative!
+            lbl = error_kind_label(err_kind)
+            detail = safe_err if err_kind == "error" else (f"{lbl}: {safe_err[:140]}" if safe_err else lbl)
+            return {
+                "provider": adapter.id,
+                "model": model_id,
+                "ok": False,
+                "health_state": (
+                    "dead"
+                    if err_kind in {"not_found_404", "auth_401", "billing_402", "forbidden_403"}
+                    else "cooldown"
+                ),
+                "error_kind": err_kind,
+                "latency_ms": dur,
+                "ttft_ms": None,
+                "tps": None,
+                "detail": detail,
+            }
+    return {
+        "provider": adapter.id,
+        "model": model_id,
+        "ok": False,
+        "health_state": "cooldown",
+        "error_kind": "error",
+        "latency_ms": 0,
+        "ttft_ms": None,
+        "tps": None,
+        "detail": "Probe retry exhausted",
+    }
 
 
 async def probe_all_providers(
@@ -321,8 +365,22 @@ async def probe_all_providers(
             continue
         buckets.setdefault((c.provider, tier), []).append(c)
 
-    # Pick up to per_provider models per bucket for this wave (free tiers first!)
-    per_bucket_cap = max(1, min(8, per_provider))
+    # Pick free/fast-tier friendly models FIRST on Gemini/OpenAI so working models go LIVE in Wave 1
+    def _probe_priority(item: RankedModel) -> tuple[int, float]:
+        low = item.id.lower()
+        if item.provider == "gemini":
+            if any(t in low for t in ("hydrogen", "helium", "flash-lite", "3-flash", "2.5-flash")):
+                return (0, -item.heuristic_score)
+            if "flash" in low:
+                return (1, -item.heuristic_score)
+            return (2, -item.heuristic_score)
+        if item.provider == "openai":
+            if any(t in low for t in ("luna", "mini", "nano")):
+                return (0, -item.heuristic_score)
+            return (1, -item.heuristic_score)
+        return (0, -item.heuristic_score)
+
+    per_bucket_cap = max(1, min(10, per_provider))
     selected_buckets: dict[tuple[str, str], list[RankedModel]] = {}
     total_planned = 0
     sorted_keys = sorted(buckets.keys(), key=lambda k: (0 if k[1] == "free" else 1, k[0], k[1]))
@@ -330,8 +388,8 @@ async def probe_all_providers(
         if total_planned >= max_total:
             break
         items = buckets[key]
-        unverified = [x for x in items if x.health_state == "unverified"]
-        cooldown = [x for x in items if x.health_state == "cooldown"]
+        unverified = sorted([x for x in items if x.health_state == "unverified"], key=_probe_priority)
+        cooldown = sorted([x for x in items if x.health_state == "cooldown"], key=_probe_priority)
         live_items = [x for x in items if x.health_state == "live"] if include_live else []
         ordered = unverified + live_items + cooldown
         picked = ordered[: min(per_bucket_cap, max_total - total_planned)]
@@ -352,6 +410,7 @@ async def probe_all_providers(
         skipped_local: list[str] = []
         tripped = False
         quota_hits = 0
+        billing_hits = 0
         for item in items:
             res = await probe_single_model(ad, item.id)
             bucket_results.append(res)
@@ -372,7 +431,13 @@ async def probe_all_providers(
                 if err_kind in _PROVIDER_STOP_KINDS:
                     tripped = True
                     break
-                if err_kind == "quota_429":
+                if err_kind == "billing_402":
+                    billing_hits += 1
+                    # Require 2 hits on Sarvam so one billed model doesn't block unbilled ones
+                    if pid != "sarvam" or billing_hits >= 2:
+                        tripped = True
+                        break
+                if err_kind == "quota_429" and pid not in _PER_MODEL_429_PROVIDERS:
                     quota_hits += 1
                     if quota_hits >= 2:
                         tripped = True
