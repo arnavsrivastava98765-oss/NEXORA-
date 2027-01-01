@@ -745,14 +745,28 @@ def rank_models_for_role(
         eval_infra = False
         if is_utility:
             eval_score = 0.0
-        elif bench is not None and not getattr(bench, "infra_error", False):
-            eval_pct = float(bench.score_pct)
-            n = max(1, int(bench.passed_count + max(0, bench.total_tasks - bench.passed_count)))
-            conf = n / (n + 2.0)
-            raw_eval = (eval_pct / 100.0) * 35.0
-            prior_eval = (cap_score / 40.0) * 26.0
-            eval_score = conf * raw_eval + (1.0 - conf) * prior_eval
-            reasons.append(f"eval {int(round(eval_pct))}%")
+        if bench is not None and not getattr(bench, "infra_error", False):
+            # Guard against legacy v1 429/404 rows migrated before infra_error existed
+            raw_det = (bench.details_json or "").lower()
+            legacy_infra = bench.score_pct == 0.0 and any(
+                tok in raw_det
+                for tok in ("http 429", "rate limit", "http 404", "http 403", "http 402", "http 401")
+            )
+            if legacy_infra:
+                eval_infra = True
+                legacy_ek, _lc, _lcd = classify_error_kind(raw_det)
+                err_lbl = error_kind_label(legacy_ek)
+                if err_lbl:
+                    reasons.append(err_lbl)
+                eval_score = (cap_score / 40.0) * 22.0
+            else:
+                eval_pct = float(bench.score_pct)
+                n = max(1, int(bench.passed_count + max(0, bench.total_tasks - bench.passed_count)))
+                conf = n / (n + 2.0)
+                raw_eval = (eval_pct / 100.0) * 35.0
+                prior_eval = (cap_score / 40.0) * 26.0
+                eval_score = conf * raw_eval + (1.0 - conf) * prior_eval
+                reasons.append(f"eval {int(round(eval_pct))}%")
         else:
             if bench is not None and getattr(bench, "infra_error", False):
                 eval_infra = True
@@ -866,7 +880,7 @@ def rank_models_for_role(
                 observed_runs=observed_runs,
                 success_rate=success_rate,
                 avg_latency_ms=avg_latency,
-                health_state="dead" if is_utility else h_state,
+                health_state="unverified" if is_utility else h_state,
                 cooldown_until=cd_iso,
                 last_error_kind=err_kind,
                 tier=tier,

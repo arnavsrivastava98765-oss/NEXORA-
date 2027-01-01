@@ -127,7 +127,7 @@ export function ChatView({
   const [showModelPicker, setShowModelPicker] = useState(false);
   const [modelSearch, setModelSearch] = useState('');
   const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
-  const [modelHealthFilter, setModelHealthFilter] = useState<'auto' | 'all' | 'live' | 'unverified' | 'issue'>('auto');
+  const [modelHealthFilter, setModelHealthFilter] = useState<'all' | 'live' | 'unverified' | 'issue' | 'utility'>('all');
   const [perfMode, setPerfMode] = useState<PerformanceMode>(readSavedPerfMode);
   const [audioLevel, setAudioLevel] = useState(0);
   const [activeArtifact, setActiveArtifact] = useState<ArtifactItem | null>(null);
@@ -720,22 +720,33 @@ export function ChatView({
               let liveCount = 0;
               let unverifiedCount = 0;
               let issueCount = 0;
+              let utilityCount = 0;
+              let chatTotal = 0;
               for (const rm of rankedModels) {
+                if (rm.is_utility) {
+                  utilityCount += 1;
+                  continue;
+                }
+                chatTotal += 1;
                 provCounts.set(rm.provider, (provCounts.get(rm.provider) ?? 0) + 1);
                 const hs = rm.health_state || 'unverified';
                 if (hs === 'live') liveCount += 1;
                 else if (hs === 'cooldown' || hs === 'dead') issueCount += 1;
                 else unverifiedCount += 1;
               }
-              const activeHealthTab =
-                modelHealthFilter === 'auto' ? (liveCount > 0 ? 'live' : 'all') : modelHealthFilter;
+              const activeHealthTab = modelHealthFilter;
               const provList = Array.from(provCounts.entries()).sort((a, b) => b[1] - a[1]);
               const qLow = modelSearch.trim().toLowerCase();
               const filteredModels = rankedModels.filter((rm) => {
-                const hs = rm.health_state || 'unverified';
-                if (activeHealthTab === 'live' && hs !== 'live') return false;
-                if (activeHealthTab === 'unverified' && hs !== 'unverified') return false;
-                if (activeHealthTab === 'issue' && hs !== 'cooldown' && hs !== 'dead') return false;
+                if (activeHealthTab === 'utility') {
+                  if (!rm.is_utility) return false;
+                } else {
+                  if (rm.is_utility) return false;
+                  const hs = rm.health_state || 'unverified';
+                  if (activeHealthTab === 'live' && hs !== 'live') return false;
+                  if (activeHealthTab === 'unverified' && hs !== 'unverified') return false;
+                  if (activeHealthTab === 'issue' && hs !== 'cooldown' && hs !== 'dead') return false;
+                }
                 if (modelProviderFilter !== 'all' && rm.provider !== modelProviderFilter) return false;
                 if (!qLow) return true;
                 return (
@@ -771,7 +782,7 @@ export function ChatView({
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5 shrink-0">
                     <div>
                       <div className="text-xs font-semibold text-[var(--ink-primary)] tabular-nums">
-                        All {rankedModels.length} Models · Ranked #1 to #{rankedModels.length}
+                        {chatTotal} Chat Models{utilityCount > 0 ? ` · ${utilityCount} non-chat` : ''} · Ranked #1 to #{rankedModels.length}
                       </div>
                       <div className="text-[11px] text-[var(--ink-muted)]">
                         Score 0–100 · Pinned &gt; Live &gt; Unverified &gt; Cooldown &gt; Dead
@@ -828,14 +839,15 @@ export function ChatView({
                             className="focus-ring field w-full pl-8 pr-3 py-1.5 text-xs"
                           />
                         </div>
-                        {/* Health tabs */}
+                        {/* Health tabs — default All Chat so 170+ ready models are NEVER hidden */}
                         <div className="flex flex-wrap items-center gap-1">
                           {(
                             [
+                              ['all', `All Chat (${chatTotal})`],
                               ['live', `Live (${liveCount})`],
-                              ['all', `All (${rankedModels.length})`],
-                              ['unverified', `Unverified (${unverifiedCount})`],
+                              ['unverified', `Ready / Untested (${unverifiedCount})`],
                               ['issue', `Cooldown / Dead (${issueCount})`],
+                              ...(utilityCount > 0 ? ([['utility', `Non-Chat (${utilityCount})`]] as const) : []),
                             ] as const
                           ).map(([tabId, label]) => (
                             <button
@@ -866,7 +878,7 @@ export function ChatView({
                                 : 'border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
                             }`}
                           >
-                            All ({rankedModels.length})
+                            All ({chatTotal})
                           </button>
                           {provList.map(([pid, cnt]) => (
                             <button

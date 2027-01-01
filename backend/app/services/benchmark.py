@@ -621,21 +621,33 @@ def list_benchmarks(db: Session) -> list[dict[str, Any]]:
         .limit(80)
         .all()
     )
-    return [
-        {
-            "provider": r.provider,
-            "model": r.model,
-            "score_pct": r.score_pct,
-            "passed_count": r.passed_count,
-            "total_tasks": r.total_tasks,
-            "avg_latency_ms": r.avg_latency_ms,
-            "avg_ttft_ms": r.avg_ttft_ms,
-            "infra_error": bool(getattr(r, "infra_error", False)),
-            "error_kind": getattr(r, "error_kind", None),
-            "error_label": error_kind_label(getattr(r, "error_kind", None)) if getattr(r, "infra_error", False) else None,
-            "suite_version": int(getattr(r, "suite_version", 1) or 1),
-            "tasks": json.loads(r.details_json or "[]"),
-            "updated_at": r.updated_at.isoformat() if r.updated_at else "",
-        }
-        for r in rows
-    ]
+    out = []
+    for r in rows:
+        is_infra = bool(getattr(r, "infra_error", False))
+        ek = getattr(r, "error_kind", None)
+        raw_det = (r.details_json or "").lower()
+        if not is_infra and r.score_pct == 0.0 and any(
+            tok in raw_det
+            for tok in ("http 429", "rate limit", "http 404", "http 403", "http 402", "http 401")
+        ):
+            is_infra = True
+            ek, _lc, _lcd = classify_error_kind(raw_det)
+        out.append(
+            {
+                "provider": r.provider,
+                "model": r.model,
+                "score_pct": r.score_pct,
+                "passed_count": r.passed_count,
+                "total_tasks": r.total_tasks,
+                "avg_latency_ms": None if is_infra else r.avg_latency_ms,
+                "avg_ttft_ms": None if is_infra else r.avg_ttft_ms,
+                "infra_error": is_infra,
+                "error_kind": ek,
+                "error_label": error_kind_label(ek) if is_infra else None,
+                "suite_version": int(getattr(r, "suite_version", 1) or 1),
+                "tasks": json.loads(r.details_json or "[]"),
+                "updated_at": r.updated_at.isoformat() if r.updated_at else "",
+            }
+        )
+    out.sort(key=lambda x: (1 if x["infra_error"] else 0, -float(x["score_pct"]), float(x["avg_latency_ms"] or 99999.0)))
+    return out
