@@ -236,8 +236,16 @@ def _compute_capability_prior(model_id: str, role: RoutingRole) -> tuple[float, 
         pts, label = 4.8, "Sarvam 105B dialogue"
     elif "sarvam-105b" in low:
         pts, label = 5.4, "Sarvam 105B flagship"
+    elif "gpt-oss-120b" in low:
+        pts, label = 5.4, "GPT-OSS 120B reasoning"
+    elif "qwen3.8-27b" in low:
+        pts, label = 4.2, "Qwen3.8 27B tier"
     elif "qwen3-235b" in low or "qwen4-35b" in low:
         pts, label = 4.0, "Qwen strong tier"
+    elif "qwen3-32b" in low:
+        pts, label = 3.9, "Qwen3 32B reasoning"
+    elif "gpt-oss-20b" in low:
+        pts, label = 3.4, "GPT-OSS 20B fast"
     elif "gemma-4-31b" in low:
         pts, label = 3.8, "Gemma-4 31B tier"
     elif "gemma-4-26b" in low:

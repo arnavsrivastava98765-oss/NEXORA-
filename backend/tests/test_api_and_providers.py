@@ -73,16 +73,59 @@ def test_providers_never_leak_secrets_and_report_untested(client: TestClient) ->
     r = client.get("/api/v1/providers")
     assert r.status_code == 200
     data = r.json()
-    assert len(data) == 9
+    assert len(data) == 10
     raw = json.dumps(data).lower()
     assert "api_key" not in raw
     by_id = {p["id"]: p for p in data}
     assert by_id["nvidia"]["verification_status"] == "not_configured"
     assert by_id["groq"]["verification_status"] == "not_configured"
+    assert by_id["sarvam"]["verification_status"] == "not_configured"
     assert by_id["cloudflare"]["verification_status"] == "not_configured"
     assert by_id["openrouter"]["supports_oauth_pkce"] is True
     assert by_id["ollama"]["verification_status"] == "untested"
     assert by_id["openai"]["verification_status"] == "not_configured"
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_groq_aliases_quote_stripping_and_max_completion_tokens(
+    tmp_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.integrations.providers import GroqAdapter
+
+    monkeypatch.setenv("GROQCLOUD_API_KEY", '"gsk_test_quoted_12345"')
+    adapter = GroqAdapter(tmp_settings)
+    st = adapter.status()
+    assert st.configured is True
+    assert st.secret_source == "env"
+
+    route_models = respx.get("https://api.groq.com/openai/v1/models").mock(
+        return_value=httpx.Response(
+            200,
+            json={"data": [{"id": "openai/gpt-oss-120b"}, {"id": "whisper-large-v3"}]},
+        )
+    )
+    models = await adapter.list_models()
+    assert [m.id for m in models] == ["openai/gpt-oss-120b"]
+    assert route_models.calls[0].request.headers["authorization"] == "Bearer gsk_test_quoted_12345"
+
+    sse = (
+        'data: {"choices":[{"delta":{"content":"OK"}}]}\n\n'
+        "data: [DONE]\n\n"
+    )
+    route_chat = respx.post("https://api.groq.com/openai/v1/chat/completions").mock(
+        return_value=httpx.Response(200, text=sse, headers={"content-type": "text/event-stream"})
+    )
+    chunks = [
+        c
+        async for c in adapter.stream_chat(
+            ChatPayload(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": "hi"}], max_tokens=256)
+        )
+    ]
+    assert "".join(c.delta for c in chunks) == "OK"
+    sent_body = json.loads(route_chat.calls[0].request.content.decode("utf-8"))
+    assert "max_tokens" not in sent_body
+    assert sent_body["max_completion_tokens"] == 2048
 
 
 @respx.mock

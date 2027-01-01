@@ -81,6 +81,14 @@ def _keyring_module():
         return None
 
 
+def _clean_secret_value(raw: str) -> str:
+    """Strip surrounding whitespace and accidental matching outer quotes pasted into env UIs."""
+    val = raw.strip()
+    if len(val) >= 2 and val[0] == val[-1] and val[0] in {'"', "'"}:
+        val = val[1:-1].strip()
+    return val
+
+
 def get_secret(name: str, settings: Settings) -> tuple[str | None, SecretSource]:
     """Read secret strictly server-side: env / Settings first, then OS keyring."""
     env_key = SECRET_ENV_MAP.get(name)
@@ -89,22 +97,24 @@ def get_secret(name: str, settings: Settings) -> tuple[str | None, SecretSource]
 
     # Per-user decrypted BYOK override (request-scoped ContextVar; never mutates os.environ)
     user_map = _request_secret_overrides.get()
-    if user_map and name in user_map and user_map[name].strip():
-        return user_map[name].strip(), "env"
+    if user_map and name in user_map:
+        cleaned = _clean_secret_value(user_map[name])
+        if cleaned:
+            return cleaned, "env"
 
     # Prefer process environment / pydantic settings (.env)
-    env_val = os.environ.get(env_key, "").strip()
+    env_val = _clean_secret_value(os.environ.get(env_key, ""))
     if env_val:
         return env_val, "env"
 
     settings_attr = env_key.lower()
-    cfg_val = str(getattr(settings, settings_attr, "") or "").strip()
+    cfg_val = _clean_secret_value(str(getattr(settings, settings_attr, "") or ""))
     if cfg_val:
         return cfg_val, "env"
 
     # Check documented alternate env names (e.g. OPEN_AI_API_KEY, OPENAI_KEY, GOOGLE_API_KEY)
     for alias in SECRET_ENV_ALIASES.get(name, ()):
-        alias_val = os.environ.get(alias, "").strip()
+        alias_val = _clean_secret_value(os.environ.get(alias, ""))
         if alias_val:
             return alias_val, "env"
 
@@ -113,8 +123,9 @@ def get_secret(name: str, settings: Settings) -> tuple[str | None, SecretSource]
     if kr is not None:
         try:
             stored = kr.get_password(KEYRING_SERVICE, name)
-            if stored and stored.strip():
-                return stored.strip(), "keyring"
+            cleaned_kr = _clean_secret_value(stored or "")
+            if cleaned_kr:
+                return cleaned_kr, "keyring"
         except Exception as exc:
             logger.warning("Keyring read failed", extra={"extra_data": {"slot": name, "err": str(exc)}})
 

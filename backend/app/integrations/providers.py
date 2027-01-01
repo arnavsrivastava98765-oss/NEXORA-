@@ -12,7 +12,7 @@ import httpx
 
 from app.core.config import Settings
 from app.core.logging import redact_string
-from app.core.secrets import get_secret, get_secret_status
+from app.core.secrets import _clean_secret_value, get_secret, get_secret_status
 from app.core.security import SecurityError, validate_model_id, validate_remote_provider_url
 
 logger = logging.getLogger(__name__)
@@ -664,10 +664,22 @@ class GroqAdapter(OpenAICompatibleBaseAdapter):
         import os as _os
 
         for env_name in ("GROK_API_KEY", "GROK_KEY"):
-            raw = _os.environ.get(env_name, "").strip()
+            raw = _clean_secret_value(_os.environ.get(env_name, ""))
             if raw.startswith("gsk_"):
                 return raw
         return ""
+
+    def _prepare_body(self, body: dict[str, Any], payload: ChatPayload) -> dict[str, Any]:
+        # Groq recommends max_completion_tokens over deprecated max_tokens, and reasoning models need headroom.
+        max_tok = int(body.pop("max_tokens", payload.max_tokens) or payload.max_tokens or 2048)
+        low = payload.model.lower()
+        if any(tok in low for tok in ("gpt-oss", "qwen3", "deepseek-r1", "r1-distill")):
+            max_tok = max(max_tok, 2048)
+        body["max_completion_tokens"] = max_tok
+        return body
+
+    def _stream_read_timeout(self, payload: ChatPayload) -> float:
+        return 20.0
 
     def _auth_headers(self) -> dict[str, str]:
         key, _ = get_secret(self.secret_slot, self.settings)
