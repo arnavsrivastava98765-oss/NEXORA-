@@ -20,8 +20,10 @@ from app.services.model_ranker import (
     RankedModel,
     RoutingMode,
     RoutingRole,
+    model_tier_for_id,
     rank_models_for_role,
     record_model_outcome,
+    select_cascade_candidates,
 )
 from app.services.personalities import build_system_prompt
 from app.services.sandbox import check_sandbox_availability
@@ -73,23 +75,12 @@ def select_leader_candidates(
     role_overrides: dict[str, tuple[str, str]],
 ) -> list[RankedModel]:
     """
-    Always pick the strongest LIVE healthy deep/large model for FRIDAY Supervisor:
-    - Honors user override on ARCHITECT/CHAT if pinned (+100)
-    - Uses observable reliability/health first (healthy models strictly ahead of 404/timeouts)
-    - Breaks ties by deep-tier suffix (-ultra/-super/-pro/-reasoning) and reported param scale (550b > 120b > 35b > 30b)
+    Always start at the strongest eligible model (LIVE > UNVERIFIED > COOLDOWN, pinned #1),
+    then interleave distinct (provider, tier) buckets so quota 429s cascade across providers cleanly.
     """
     ov = role_overrides.get("ARCHITECT") or role_overrides.get("CHAT")
     ranked = rank_models_for_role(discovered, "ARCHITECT", db, mode=mode, role_override=ov)
-    healthy = [r for r in ranked if r.heuristic_score > 0]
-    unhealthy = [r for r in ranked if r.heuristic_score <= 0]
-
-    def _leader_key(r: RankedModel) -> tuple[Any, ...]:
-        pinned = 1 if (ov and (r.provider, r.id) == ov) else 0
-        params = _model_param_billions(r.id.lower())
-        return (-pinned, -r.heuristic_score, -params, r.provider, r.id)
-
-    healthy.sort(key=_leader_key)
-    return healthy + unhealthy
+    return select_cascade_candidates(ranked, max_total=16, skip_dead=True)
 
 
 def _default_subtask_for_role(role_id: RoutingRole, user_prompt: str) -> str:
@@ -265,7 +256,13 @@ def assign_models_to_subtasks(
             # Reuse healthy models cleanly when the pool is smaller than the full 8-role squad
             alt = [r for r in ranked if (r.provider, r.id) != leader_top]
             ordered = alt if alt else ranked
-        plan.append((rid, subtask.strip()[:600] or _default_subtask_for_role(rid, ""), ordered[:4]))
+        plan.append(
+            (
+                rid,
+                subtask.strip()[:600] or _default_subtask_for_role(rid, ""),
+                select_cascade_candidates(ordered, max_total=8, skip_dead=True),
+            )
+        )
     return plan
 
 
@@ -307,7 +304,12 @@ async def decompose_task_with_leader(
         f"Suggested roles (up to {effective_cap}): {', '.join(fallback_roles[:effective_cap])}"
     )
 
-    for cand in leader_candidates[:3]:
+    blocked_tiers: set[tuple[str, str]] = set()
+    tier_quota_hits: dict[tuple[str, str], int] = {}
+    for cand in leader_candidates[:8]:
+        tkey = (cand.provider, model_tier_for_id(cand.provider, cand.id))
+        if tkey in blocked_tiers:
+            continue
         ad = adapters.get(cand.provider)
         if not ad:
             continue
@@ -356,7 +358,13 @@ async def decompose_task_with_leader(
             safe_err = redact_string(str(exc))[:240]
             try:
                 with sf() as mdb:
-                    record_model_outcome(mdb, cand.provider, cand.id, success=False, latency_ms=dur, error_message=safe_err)
+                    ek = record_model_outcome(mdb, cand.provider, cand.id, success=False, latency_ms=dur, error_message=safe_err)
+                    if ek in {"auth_401", "billing_402", "forbidden_403"}:
+                        blocked_tiers.add(tkey)
+                    elif ek == "quota_429":
+                        tier_quota_hits[tkey] = tier_quota_hits.get(tkey, 0) + 1
+                        if tier_quota_hits[tkey] >= 2:
+                            blocked_tiers.add(tkey)
             except Exception:
                 logger.warning("Failed to record leader planner outcome metric")
             continue

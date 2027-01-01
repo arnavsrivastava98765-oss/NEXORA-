@@ -62,9 +62,22 @@ def ensure_owner_columns(engine: Engine) -> None:
             conn.execute(
                 text(f"CREATE INDEX IF NOT EXISTS ix_{table}_owner_id ON {table} (owner_id)")
             )
+        bool_default = "FALSE" if engine.dialect.name == "postgresql" else "0"
         extra_cols = (
             ("messages", "work_trace_json", "TEXT"),
             ("attachments", "image_data_b64", "TEXT"),
+            ("model_metrics", "health_state", "VARCHAR(20) NOT NULL DEFAULT 'unverified'"),
+            ("model_metrics", "consecutive_failures", "INTEGER NOT NULL DEFAULT 0"),
+            ("model_metrics", "cooldown_until", "TIMESTAMP"),
+            ("model_metrics", "last_http_status", "INTEGER"),
+            ("model_metrics", "last_error_kind", "VARCHAR(40)"),
+            ("model_metrics", "ttft_ms_ewma", "FLOAT"),
+            ("model_metrics", "tps_ewma", "FLOAT"),
+            ("model_metrics", "success_ewma", "FLOAT"),
+            ("model_metrics", "last_probed_at", "TIMESTAMP"),
+            ("model_benchmarks", "infra_error", f"BOOLEAN NOT NULL DEFAULT {bool_default}"),
+            ("model_benchmarks", "error_kind", "VARCHAR(40)"),
+            ("model_benchmarks", "suite_version", "INTEGER NOT NULL DEFAULT 2"),
         )
         for tbl, col, col_type in extra_cols:
             if tbl not in existing_tables:
@@ -75,7 +88,10 @@ def ensure_owner_columns(engine: Engine) -> None:
     if (
         ":memory:" not in cache_key
         and cache_key != "sqlite://"
-        and all(t in existing_tables for t in (*targets, "messages", "attachments"))
+        and all(
+            t in existing_tables
+            for t in (*targets, "messages", "attachments", "model_metrics", "model_benchmarks")
+        )
     ):
         _schema_verified_urls.add(cache_key)
 

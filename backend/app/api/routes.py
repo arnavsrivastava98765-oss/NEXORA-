@@ -92,7 +92,7 @@ from app.services.auth_vault import (
     vault_available,
     verify_password,
 )
-from app.services.benchmark import list_benchmarks, run_benchmark_suite
+from app.services.benchmark import list_benchmarks, probe_all_providers, run_benchmark_suite
 from app.services.chat_tools import run_in_chat_tools
 from app.services.cloud_sandbox import get_cloud_sandbox_status, run_code_in_cloud_sandbox
 from app.services.memory import (
@@ -105,8 +105,12 @@ from app.services.model_ranker import (
     ALL_ROUTING_ROLES,
     RoutingMode,
     RoutingRole,
+    error_kind_label,
+    model_tier_for_id,
+    provider_health_summary,
     rank_models_for_role,
     record_model_outcome,
+    select_cascade_candidates,
 )
 from app.services.orchestrator import (
     assess_task_difficulty,
@@ -818,8 +822,12 @@ async def get_ranked_models(
     return {
         "role": role,
         "mode": mode,
-        "ranking_basis": "Heuristic ranking using only provider-reported metadata, filter mode, and local observed reliability/latency. Override any role manually.",
+        "ranking_basis": (
+            "Ranker v2 (0-100): Capability (40) + Eval Quality (35) + Live Health/Speed (15) + Fit (10). "
+            "Ordered strictly: Pinned > LIVE > Unverified > Cooldown > Dead."
+        ),
         "errors": errors,
+        "provider_health": provider_health_summary(db, ranked),
         "count": len(ranked),
         "models": [r.__dict__ for r in ranked],
     }
@@ -1179,8 +1187,9 @@ async def stream_conversation(
             vis_first = [r for r in ranked if r.supports_vision is True or any(h in r.id.lower() for h in vision_hints)]
             rest_v = [r for r in ranked if r not in vis_first]
             ranked = vis_first + rest_v
-        # Full pool access (no arbitrary 5-model cap!)
-        candidates = [(r.provider, r.id, r.local) for r in ranked]
+        # Smart top-down cascade: #1 strongest eligible first, then interleave providers/tiers
+        cascade = select_cascade_candidates(ranked, max_total=18, skip_dead=True)
+        candidates = [(r.provider, r.id, r.local) for r in cascade]
     else:
         ad = adapters.get(target_provider)  # type: ignore[arg-type]
         if not ad:
@@ -1266,17 +1275,24 @@ async def stream_conversation(
             + "\n\nPERFORMANCE MODE — EFFICIENT: Respond with maximum speed, clarity, and signal-to-noise. "
             "Cut filler completely and deliver tight, direct, immediately usable answers."
         )
-        # Prefer fastest proven healthy model among top candidates
+        # Prefer fastest proven healthy model, diversified across providers/tiers
         if target_provider == "auto" or target_model == "auto":
             with_lat = [
                 r
                 for r in ranked_chat_all
-                if r.avg_latency_ms is not None and (r.success_rate is None or r.success_rate >= 0.5)
+                if not r.is_utility
+                and r.health_state == "live"
+                and (r.ttft_ms is not None or r.avg_latency_ms is not None)
             ]
-            if with_lat:
-                fast_sorted = sorted(with_lat, key=lambda r: float(r.avg_latency_ms or 99999.0))
-                rest = [r for r in ranked_chat_all if r not in fast_sorted]
-                candidates = [(r.provider, r.id, r.local) for r in (fast_sorted + rest)[:6]]
+            fast_sorted = sorted(
+                with_lat,
+                key=lambda r: float(r.ttft_ms if r.ttft_ms is not None else (r.avg_latency_ms or 99999.0)),
+            )
+            rest = [r for r in ranked_chat_all if r not in fast_sorted]
+            candidates = [
+                (r.provider, r.id, r.local)
+                for r in select_cascade_candidates(fast_sorted + rest, max_total=14, skip_dead=True)
+            ]
     elif perf_mode == "ultra":
         effective_max_tokens = min(8192, max(body.max_tokens, 4096))
         effective_fast_chat = False
@@ -1434,18 +1450,26 @@ async def stream_conversation(
                     active_sys_prompt = active_sys_prompt + "\n\n" + format_team_brief_for_supervisor(drafts)
                     yield _sse("thinking", {"provider": "supervisor", "model": leader_ranked[0].id, "stage": "Judging & finalizing..."})
 
+        blocked_tiers: set[tuple[str, str]] = set()
+        tier_quota_hits: dict[tuple[str, str], int] = {}
+        attempted_any = False
         for idx, (pid, mid, is_local) in enumerate(candidates):
             if not is_local and require_confirm and not body.confirm_hosted_transfer:
                 continue
+            tkey = (pid, model_tier_for_id(pid, mid))
+            if tkey in blocked_tiers and idx < len(candidates) - 1:
+                continue
+            attempted_any = True
             used_provider = pid
             used_model = mid
             is_hosted = not is_local
             adapter = adapters[pid]  # type: ignore[index]
-            if idx > 0:
-                yield _sse("fallback", {"provider": pid, "model": mid, "reason": err_msg or "previous candidate unavailable"})
+            if idx > 0 and err_msg:
+                yield _sse("fallback", {"provider": pid, "model": mid, "reason": err_msg})
             yield _sse("meta", {"provider": pid, "model": mid, "hosted": is_hosted, "personality": resolved_personality, "role_agent": routed_role})
             err_msg = None
             t0 = time.monotonic()
+            first_tok_ms: int | None = None
             try:
                 with use_request_secrets(user_secrets):
                     async for ch in adapter.stream_chat(
@@ -1467,6 +1491,8 @@ async def stream_conversation(
                         if ch.thinking and not assistant_parts:
                             yield _sse("thinking", {"provider": pid, "model": mid})
                         if ch.delta:
+                            if first_tok_ms is None:
+                                first_tok_ms = int((time.monotonic() - t0) * 1000)
                             assistant_parts.append(ch.delta)
                             yield _sse("delta", {"text": ch.delta})
                         if ch.usage:
@@ -1479,23 +1505,52 @@ async def stream_conversation(
                 if status == "cancelled":
                     break
                 dur = int((time.monotonic() - t0) * 1000)
+                gen_s = max(0.05, (dur - (first_tok_ms or 0)) / 1000.0)
+                est_tps = round(max(1.0, len("".join(assistant_parts)) / 4.0) / gen_s, 1) if first_tok_ms is not None else None
                 with sf() as mdb:
-                    record_model_outcome(mdb, pid, mid, success=True, latency_ms=dur)
+                    record_model_outcome(
+                        mdb,
+                        pid,
+                        mid,
+                        success=True,
+                        latency_ms=dur,
+                        ttft_ms=first_tok_ms,
+                        tps=est_tps,
+                    )
                 break
             except asyncio.CancelledError:
                 status = "cancelled"
                 break
             except Exception as exc:
                 dur = int((time.monotonic() - t0) * 1000)
-                err_msg = redact_string(str(exc))[:400]
+                raw_err = redact_string(str(exc))[:360]
                 try:
                     with sf() as mdb:
-                        record_model_outcome(mdb, pid, mid, success=False, latency_ms=dur, error_message=err_msg)
+                        ek = record_model_outcome(
+                            mdb,
+                            pid,
+                            mid,
+                            success=False,
+                            latency_ms=None,
+                            error_message=raw_err,
+                        )
+                    lbl = error_kind_label(ek)
+                    err_msg = f"{mid} ({lbl}): {raw_err[:180]}" if lbl else raw_err
+                    if ek in {"auth_401", "billing_402", "forbidden_403"}:
+                        blocked_tiers.add(tkey)
+                    elif ek == "quota_429":
+                        tier_quota_hits[tkey] = tier_quota_hits.get(tkey, 0) + 1
+                        if tier_quota_hits[tkey] >= 2:
+                            blocked_tiers.add(tkey)
                 except Exception:
+                    err_msg = raw_err
                     logger.warning("Failed to persist model error metric")
                 if assistant_parts or idx == len(candidates) - 1:
                     status = "error"
                     break
+        if not attempted_any and not assistant_parts:
+            status = "error"
+            err_msg = "No eligible provider model available (all matching tiers are in cooldown or require confirmation)."
 
         total_ms = int((time.monotonic() - start_all) * 1000)
         asst_id = ""
@@ -2496,7 +2551,16 @@ def delete_memory_route(
 
 class BenchmarkRunRequest(BaseModel):
     routing_mode: RoutingMode = "all"
-    max_models: int = Field(default=4, ge=1, le=8)
+    max_models: int = Field(default=6, ge=1, le=12)
+
+
+class ProbeRunRequest(BaseModel):
+    routing_mode: RoutingMode = "all"
+    per_provider: int = Field(default=3, ge=1, le=8)
+    max_total: int = Field(default=24, ge=1, le=36)
+    exclude_keys: list[str] = Field(default_factory=list, max_length=2000)
+    blocked_buckets: list[str] = Field(default_factory=list, max_length=100)
+    include_live: bool = False
 
 
 @router.get("/models/benchmarks")
@@ -2506,12 +2570,61 @@ def get_model_benchmarks(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
 
 @router.post("/models/metrics/reset")
 def reset_model_metrics(db: Session = Depends(get_db)) -> dict[str, int]:
-    """Clear stale observed run metrics so newly fixed providers/flagships get a fresh retry."""
-    from app.models.entities import ModelMetric
+    """Clear stale metrics, provider circuit breakers, and bogus infra-error benchmark rows."""
+    from app.models.entities import ModelBenchmark, ModelMetric, ProviderHealth
 
     deleted = db.query(ModelMetric).delete()
+    cleared_breakers = db.query(ProviderHealth).delete()
+    cleared_infra_bench = (
+        db.query(ModelBenchmark)
+        .filter((ModelBenchmark.infra_error.is_(True)) | (ModelBenchmark.suite_version < 2))
+        .delete(synchronize_session=False)
+    )
     db.commit()
-    return {"cleared": int(deleted)}
+    return {
+        "cleared": int(deleted),
+        "cleared_breakers": int(cleared_breakers),
+        "cleared_infra_benchmarks": int(cleared_infra_bench),
+    }
+
+
+@router.post("/models/probe")
+async def trigger_model_probe(
+    body: ProbeRunRequest,
+    request: Request,
+    settings: Settings = Depends(get_settings),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Fast all-provider liveness sweep (1 ping/provider concurrently; stops fast on 401/402/403/429)."""
+    user_secrets = load_user_secrets_map(db, getattr(request.state, "user_id", None), settings)
+    adapters = build_adapters(settings, _get_provider_overrides(db))
+    discovered: list[ModelInfo] = []
+    with use_request_secrets(user_secrets):
+        for ad in adapters.values():
+            if ad.status().configured:
+                models, _ = await _discover_for_provider(ad, force=False, bypass_cache=bool(user_secrets))
+                discovered.extend(models)
+    raw_ov = _get_pref(db, "role_overrides", {})
+    ov_map = sanitize_role_overrides(raw_ov)
+    ranked = rank_models_for_role(discovered, "CHAT", db, mode=body.routing_mode, role_override=ov_map.get("CHAT"))
+    if not ranked:
+        raise HTTPException(503, "No configured models available to probe.")
+    db.close()
+    with use_request_secrets(user_secrets):
+        probe_res = await probe_all_providers(
+            ranked,
+            adapters,
+            get_session_factory(),
+            per_provider=body.per_provider,
+            max_total=body.max_total,
+            exclude_keys=set(body.exclude_keys),
+            blocked_buckets=set(body.blocked_buckets),
+            include_live=body.include_live,
+        )
+    with get_session_factory()() as sdb:
+        refreshed = rank_models_for_role(discovered, "CHAT", sdb, mode=body.routing_mode, role_override=ov_map.get("CHAT"))
+        probe_res["provider_health"] = provider_health_summary(sdb, refreshed)
+    return probe_res
 
 
 @router.post("/models/benchmarks/run")
@@ -2532,8 +2645,7 @@ async def trigger_model_benchmarks(
     raw_ov = _get_pref(db, "role_overrides", {})
     ov_map = sanitize_role_overrides(raw_ov)
     ranked = rank_models_for_role(discovered, "CHAT", db, mode=body.routing_mode, role_override=ov_map.get("CHAT"))
-    healthy = [r for r in ranked if r.heuristic_score > 0]
-    pool = healthy if healthy else ranked
+    pool = [r for r in ranked if not r.is_utility and r.health_state != "dead"] or ranked
     if not pool:
         raise HTTPException(503, "No configured models available to benchmark.")
     db.close()

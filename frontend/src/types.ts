@@ -56,6 +56,26 @@ export interface ProviderStatus {
   note: string;
 }
 
+export type HealthState = 'live' | 'unverified' | 'cooldown' | 'dead';
+
+export interface ScoreBreakdown {
+  capability: number;
+  eval: number;
+  health: number;
+  fit: number;
+}
+
+export interface ProviderHealthSummary {
+  provider: string;
+  total: number;
+  live: number;
+  unverified: number;
+  cooldown: number;
+  dead: number;
+  circuit_open: boolean;
+  circuit_error: string | null;
+}
+
 export interface RankedModel {
   provider: string;
   id: string;
@@ -74,6 +94,16 @@ export interface RankedModel {
   observed_runs: number;
   success_rate: number | null;
   avg_latency_ms: number | null;
+  health_state?: HealthState;
+  cooldown_until?: string | null;
+  last_error_kind?: string | null;
+  tier?: string;
+  ttft_ms?: number | null;
+  tps?: number | null;
+  eval_score_pct?: number | null;
+  eval_infra_error?: boolean;
+  is_utility?: boolean;
+  score_breakdown?: ScoreBreakdown;
 }
 
 export interface ConversationSummary {
@@ -168,8 +198,36 @@ export interface BenchmarkResult {
   total_tasks: number;
   avg_latency_ms: number | null;
   avg_ttft_ms: number | null;
+  avg_tps?: number | null;
+  infra_error?: boolean;
+  error_kind?: string | null;
+  error_label?: string | null;
+  suite_version?: number;
   tasks: BenchmarkTaskResult[];
   updated_at?: string;
+}
+
+export interface ProbeRunResult {
+  probed_count: number;
+  live_count: number;
+  cooldown_count: number;
+  dead_count: number;
+  scanned_keys?: string[];
+  skipped_keys?: string[];
+  blocked_buckets?: string[];
+  total_catalog?: number;
+  remaining_count?: number;
+  provider_health?: ProviderHealthSummary[];
+  results: Array<{
+    provider: string;
+    model: string;
+    ok: boolean;
+    health_state: HealthState;
+    error_kind: string | null;
+    latency_ms: number;
+    ttft_ms: number | null;
+    detail: string;
+  }>;
 }
 
 export interface CloudSandboxStatus {

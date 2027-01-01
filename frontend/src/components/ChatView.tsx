@@ -127,6 +127,7 @@ export function ChatView({
   const [showModelPicker, setShowModelPicker] = useState(false);
   const [modelSearch, setModelSearch] = useState('');
   const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
+  const [modelHealthFilter, setModelHealthFilter] = useState<'auto' | 'all' | 'live' | 'unverified' | 'issue'>('auto');
   const [perfMode, setPerfMode] = useState<PerformanceMode>(readSavedPerfMode);
   const [audioLevel, setAudioLevel] = useState(0);
   const [activeArtifact, setActiveArtifact] = useState<ArtifactItem | null>(null);
@@ -716,12 +717,25 @@ export function ChatView({
                                     ? 'Cloudflare'
                                     : p;
               const provCounts = new Map<string, number>();
+              let liveCount = 0;
+              let unverifiedCount = 0;
+              let issueCount = 0;
               for (const rm of rankedModels) {
                 provCounts.set(rm.provider, (provCounts.get(rm.provider) ?? 0) + 1);
+                const hs = rm.health_state || 'unverified';
+                if (hs === 'live') liveCount += 1;
+                else if (hs === 'cooldown' || hs === 'dead') issueCount += 1;
+                else unverifiedCount += 1;
               }
+              const activeHealthTab =
+                modelHealthFilter === 'auto' ? (liveCount > 0 ? 'live' : 'all') : modelHealthFilter;
               const provList = Array.from(provCounts.entries()).sort((a, b) => b[1] - a[1]);
               const qLow = modelSearch.trim().toLowerCase();
               const filteredModels = rankedModels.filter((rm) => {
+                const hs = rm.health_state || 'unverified';
+                if (activeHealthTab === 'live' && hs !== 'live') return false;
+                if (activeHealthTab === 'unverified' && hs !== 'unverified') return false;
+                if (activeHealthTab === 'issue' && hs !== 'cooldown' && hs !== 'dead') return false;
                 if (modelProviderFilter !== 'all' && rm.provider !== modelProviderFilter) return false;
                 if (!qLow) return true;
                 return (
@@ -731,6 +745,22 @@ export function ChatView({
                   String(rm.rank) === qLow
                 );
               });
+              const errBadge = (k?: string | null) =>
+                k === 'quota_429'
+                  ? '429 Quota'
+                  : k === 'billing_402'
+                    ? '402 Billing'
+                    : k === 'forbidden_403'
+                      ? '403 Denied'
+                      : k === 'auth_401'
+                        ? '401 Key'
+                        : k === 'not_found_404'
+                          ? '404 Dead'
+                          : k === 'timeout'
+                            ? 'Timeout'
+                            : k === 'empty'
+                              ? 'Empty'
+                              : '';
 
               return (
                 <div
@@ -744,7 +774,7 @@ export function ChatView({
                         All {rankedModels.length} Models · Ranked #1 to #{rankedModels.length}
                       </div>
                       <div className="text-[11px] text-[var(--ink-muted)]">
-                        Real evals &amp; reliability dominate; ID-tier hints break cold-start ties.
+                        Score 0–100 · Pinned &gt; Live &gt; Unverified &gt; Cooldown &gt; Dead
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5">
@@ -797,6 +827,34 @@ export function ChatView({
                             aria-label="Search ranked models"
                             className="focus-ring field w-full pl-8 pr-3 py-1.5 text-xs"
                           />
+                        </div>
+                        {/* Health tabs */}
+                        <div className="flex flex-wrap items-center gap-1">
+                          {(
+                            [
+                              ['live', `Live (${liveCount})`],
+                              ['all', `All (${rankedModels.length})`],
+                              ['unverified', `Unverified (${unverifiedCount})`],
+                              ['issue', `Cooldown / Dead (${issueCount})`],
+                            ] as const
+                          ).map(([tabId, label]) => (
+                            <button
+                              key={tabId}
+                              type="button"
+                              onClick={() => setModelHealthFilter(tabId)}
+                              className={`focus-ring rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold border transition tabular-nums ${
+                                activeHealthTab === tabId
+                                  ? tabId === 'live'
+                                    ? 'bg-emerald-700 text-white border-emerald-700'
+                                    : tabId === 'issue'
+                                      ? 'bg-amber-700 text-white border-amber-700'
+                                      : 'bg-[#15171c] text-white border-[#15171c]'
+                                  : 'border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          ))}
                         </div>
                         <div className="flex flex-wrap items-center gap-1">
                           <button
@@ -866,6 +924,20 @@ export function ChatView({
                           filteredModels.map((m) => {
                             const selected = active?.provider === m.provider && active?.model === m.id;
                             const mHue = hueFromSeed(`${m.provider}:${m.id}`);
+                            const hs = m.health_state || 'unverified';
+                            const dotColor =
+                              hs === 'live'
+                                ? '#10b981'
+                                : hs === 'cooldown'
+                                  ? '#f59e0b'
+                                  : hs === 'dead'
+                                    ? '#ef4444'
+                                    : '#94a3b8';
+                            const bd = m.score_breakdown;
+                            const tipBreakdown = bd
+                              ? ` · Cap ${bd.capability} / Eval ${bd.eval} / Live ${bd.health} / Fit ${bd.fit}`
+                              : '';
+                            const eTag = errBadge(m.last_error_kind);
                             const rankColor =
                               m.rank === 1
                                 ? '#b45309'
@@ -878,7 +950,7 @@ export function ChatView({
                               <button
                                 key={`${m.provider}:${m.id}`}
                                 type="button"
-                                title={`#${m.rank} ${m.display_name} (${m.provider}) — score ${m.heuristic_score} · ${m.reasons.join(', ')}`}
+                                title={`#${m.rank} ${m.display_name} (${m.provider}) — ${m.heuristic_score}/100 [${hs.toUpperCase()}]${tipBreakdown} · ${m.reasons.join(', ')}`}
                                 onClick={() => {
                                   updateActive({ provider: m.provider, model: m.id });
                                   setShowModelPicker(false);
@@ -886,7 +958,9 @@ export function ChatView({
                                 className={`focus-ring w-full flex items-center gap-2.5 px-3 py-2 text-left transition ${
                                   selected
                                     ? 'bg-[rgba(21,23,28,0.08)]'
-                                    : 'hover:bg-[rgba(20,22,27,0.035)]'
+                                    : hs === 'dead'
+                                      ? 'opacity-65 hover:opacity-100 hover:bg-[rgba(20,22,27,0.03)]'
+                                      : 'hover:bg-[rgba(20,22,27,0.035)]'
                                 }`}
                               >
                                 <span
@@ -908,24 +982,41 @@ export function ChatView({
                                 )}
                                 <div className="min-w-0 flex-1">
                                   <div className="flex items-center gap-1.5 min-w-0">
+                                    <span
+                                      aria-label={`Status ${hs}`}
+                                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                                      style={{ backgroundColor: dotColor }}
+                                    />
                                     <span className={`text-xs truncate ${selected ? 'font-semibold text-[var(--ink-primary)]' : 'font-medium text-[var(--ink-primary)]'}`}>
                                       {m.display_name.split('/').pop()}
                                     </span>
                                     <span className="shrink-0 text-[9.5px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-[rgba(20,22,27,0.05)] text-[var(--ink-muted)] font-mono">
                                       {provLabel(m.provider)}
                                     </span>
+                                    {m.tier === 'free' && (
+                                      <span className="shrink-0 text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-800">
+                                        free
+                                      </span>
+                                    )}
+                                    {eTag && (hs === 'cooldown' || hs === 'dead') && (
+                                      <span className="shrink-0 text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-800">
+                                        {eTag}
+                                      </span>
+                                    )}
                                   </div>
                                   <div className="text-[10px] text-[var(--ink-muted)] truncate">
-                                    {m.reasons.slice(0, 3).join(' · ')}
+                                    {bd
+                                      ? `Cap ${bd.capability} · Eval ${bd.eval} · Live ${bd.health} · Fit ${bd.fit}`
+                                      : m.reasons.slice(0, 3).join(' · ')}
                                   </div>
                                 </div>
                                 <div className="shrink-0 text-right font-mono tabular-nums">
                                   <div className="text-[11px] font-semibold text-[var(--ink-secondary)]">
                                     {m.heuristic_score.toFixed(1)}
                                   </div>
-                                  {m.avg_latency_ms != null && (
+                                  {(m.ttft_ms != null || m.avg_latency_ms != null) && (
                                     <div className="text-[9.5px] text-[var(--ink-muted)]">
-                                      {Math.round(m.avg_latency_ms)}ms
+                                      {Math.round(m.ttft_ms ?? m.avg_latency_ms ?? 0)}ms
                                     </div>
                                   )}
                                 </div>

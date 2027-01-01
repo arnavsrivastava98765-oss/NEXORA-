@@ -244,6 +244,33 @@ class ModelMetric(Base):
     error_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     avg_latency_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
     last_error: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    # Ranker v2 health, cooldown & clean speed tracking
+    health_state: Mapped[str] = mapped_column(String(20), default="unverified", nullable=False)
+    consecutive_failures: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    cooldown_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_http_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_error_kind: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    ttft_ms_ewma: Mapped[float | None] = mapped_column(Float, nullable=True)
+    tps_ewma: Mapped[float | None] = mapped_column(Float, nullable=True)
+    success_ewma: Mapped[float | None] = mapped_column(Float, nullable=True)
+    last_probed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False)
+
+
+class ProviderHealth(Base):
+    """Circuit breaker state per (provider, tier) so quota/billing failures skip dead tiers cleanly."""
+
+    __tablename__ = "provider_health"
+    __table_args__ = (UniqueConstraint("provider", "tier", name="uq_provider_health_tier"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_new_id)
+    provider: Mapped[str] = mapped_column(String(40), nullable=False)
+    tier: Mapped[str] = mapped_column(String(20), nullable=False, default="default")  # default | free | paid
+    consecutive_quota_errors: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    cooldown_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error_kind: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    last_error_message: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    env_fingerprint: Mapped[str | None] = mapped_column(String(32), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False)
 
 
@@ -314,6 +341,9 @@ class ModelBenchmark(Base):
     total_tasks: Mapped[int] = mapped_column(Integer, nullable=False, default=4)
     avg_latency_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
     avg_ttft_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    infra_error: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    error_kind: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    suite_version: Mapped[int] = mapped_column(Integer, default=2, nullable=False)
     details_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False)
 

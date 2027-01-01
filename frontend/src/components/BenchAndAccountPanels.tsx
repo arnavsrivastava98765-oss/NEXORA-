@@ -1,34 +1,150 @@
-import { BarChart3, Brain, KeyRound, Loader2, LogOut, Plus, ShieldCheck, Trash2, UserCheck } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Activity, BarChart3, Brain, KeyRound, Loader2, LogOut, Plus, ShieldCheck, Square, Trash2, UserCheck } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../api';
-import type { AuthStatus, BenchmarkResult, CloudSandboxStatus, MemoryItem, RoutingMode } from '../types';
+import type {
+  AuthStatus,
+  BenchmarkResult,
+  CloudSandboxStatus,
+  MemoryItem,
+  ProbeRunResult,
+  ProviderHealthSummary,
+  RoutingMode,
+} from '../types';
 
 export function BenchmarkPanel({ routingMode }: { routingMode: RoutingMode }) {
   const [results, setResults] = useState<BenchmarkResult[]>([]);
+  const [provHealth, setProvHealth] = useState<ProviderHealthSummary[]>([]);
   const [running, setRunning] = useState(false);
+  const [probing, setProbing] = useState(false);
+  const [scanProgress, setScanProgress] = useState<{
+    done: number;
+    total: number;
+    live: number;
+    cooldown: number;
+    dead: number;
+    skipped: number;
+    wave: number;
+  } | null>(null);
+  const cancelScanRef = useRef(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+
+  const loadHealth = async () => {
+    try {
+      const rankedRes = await apiFetch<{ provider_health?: ProviderHealthSummary[] }>(`/models/ranked?mode=${routingMode}`);
+      if (rankedRes.provider_health) setProvHealth(rankedRes.provider_health);
+    } catch {
+      // Ignore transient load error
+    }
+  };
 
   useEffect(() => {
     apiFetch<BenchmarkResult[]>('/models/benchmarks')
       .then(setResults)
       .catch(() => {});
-  }, []);
+    loadHealth();
+  }, [routingMode]);
+
+  const stopScan = () => {
+    cancelScanRef.current = true;
+  };
+
+  const scanAllNow = async () => {
+    cancelScanRef.current = false;
+    setProbing(true);
+    setErr(null);
+    setNotice(null);
+    const seen = new Set<string>();
+    const skippedSet = new Set<string>();
+    const blocked = new Set<string>();
+    let totalLive = 0;
+    let totalCd = 0;
+    let totalDead = 0;
+    let totalCatalog = 0;
+    let wave = 0;
+
+    try {
+      while (!cancelScanRef.current && wave < 50) {
+        wave += 1;
+        const res = await apiFetch<ProbeRunResult>('/models/probe', {
+          method: 'POST',
+          body: JSON.stringify({
+            routing_mode: routingMode,
+            per_provider: 4,
+            max_total: 20,
+            exclude_keys: Array.from(seen),
+            blocked_buckets: Array.from(blocked),
+            include_live: true,
+          }),
+        });
+        if (res.provider_health) setProvHealth(res.provider_health);
+        for (const k of res.scanned_keys || []) seen.add(k);
+        for (const k of res.skipped_keys || []) skippedSet.add(k);
+        for (const b of res.blocked_buckets || []) blocked.add(b);
+        totalLive += res.live_count;
+        totalCd += res.cooldown_count;
+        totalDead += res.dead_count;
+        if (res.total_catalog) totalCatalog = res.total_catalog;
+        const doneCount = seen.size + skippedSet.size;
+        const denom = totalCatalog || doneCount + (res.remaining_count ?? 0);
+        setScanProgress({
+          done: Math.min(doneCount, denom),
+          total: denom,
+          live: totalLive,
+          cooldown: totalCd,
+          dead: totalDead,
+          skipped: skippedSet.size,
+          wave,
+        });
+        if (
+          (res.remaining_count ?? 0) <= 0 ||
+          (res.probed_count === 0 && (res.skipped_keys?.length ?? 0) === 0)
+        ) {
+          break;
+        }
+      }
+      const statusVerb = cancelScanRef.current ? 'Stopped' : 'Scan complete';
+      if (!cancelScanRef.current && totalLive > 0) {
+        setNotice(
+          `${statusVerb} across ${wave} wave(s): ${totalLive} LIVE, ${totalCd} cooldown, ${totalDead} dead, ${skippedSet.size} skipped — auto-evaluating top LIVE models…`
+        );
+        setProbing(false);
+        await runNow();
+        return;
+      }
+      setNotice(
+        `${statusVerb} across ${wave} wave(s): ${totalLive} LIVE, ${totalCd} cooldown (429/timeout), ${totalDead} dead, ${skippedSet.size} skipped via fast circuit breaker.`
+      );
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Full catalog scan failed.');
+    } finally {
+      setProbing(false);
+    }
+  };
 
   const runNow = async () => {
     setRunning(true);
     setErr(null);
+    setNotice(null);
     try {
       const fresh = await apiFetch<BenchmarkResult[]>('/models/benchmarks/run', {
         method: 'POST',
-        body: JSON.stringify({ routing_mode: routingMode, max_models: 4 }),
+        body: JSON.stringify({ routing_mode: routingMode, max_models: 6 }),
       });
       setResults((prev) => {
         const map = new Map(prev.map((r) => [`${r.provider}:${r.model}`, r]));
         fresh.forEach((r) => map.set(`${r.provider}:${r.model}`, r));
         return Array.from(map.values()).sort(
-          (a, b) => b.score_pct - a.score_pct || (a.avg_latency_ms ?? 99999) - (b.avg_latency_ms ?? 99999)
+          (a, b) =>
+            (a.infra_error ? 1 : 0) - (b.infra_error ? 1 : 0) ||
+            b.score_pct - a.score_pct ||
+            (a.avg_latency_ms ?? 99999) - (b.avg_latency_ms ?? 99999)
         );
       });
+      const evalOk = fresh.filter((f) => !f.infra_error).length;
+      const evalSkip = fresh.length - evalOk;
+      setNotice(`Evaluated ${fresh.length} models round-robin — ${evalOk} scored cleanly, ${evalSkip} skipped for quota/infra errors.`);
+      await loadHealth();
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Benchmark failed.');
     } finally {
@@ -38,13 +154,27 @@ export function BenchmarkPanel({ routingMode }: { routingMode: RoutingMode }) {
 
   const resetMetrics = async () => {
     setErr(null);
+    setNotice(null);
+    setScanProgress(null);
     try {
-      await apiFetch<{ cleared: number }>('/models/metrics/reset', { method: 'POST' });
-      setErr('Cleared old run stats — refresh Models or send a prompt to test top flagships fresh.');
+      const res = await apiFetch<{ cleared: number; cleared_breakers?: number; cleared_infra_benchmarks?: number }>(
+        '/models/metrics/reset',
+        { method: 'POST' }
+      );
+      setResults((prev) => prev.filter((r) => !r.infra_error && (r.suite_version ?? 1) >= 2));
+      setNotice(
+        `Reset ${res.cleared} metrics, ${res.cleared_breakers ?? 0} circuit breakers, and ${res.cleared_infra_benchmarks ?? 0} bogus 429/old rows. Ready for a clean sweep.`
+      );
+      await loadHealth();
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Could not reset stats.');
     }
   };
+
+  const scanPct =
+    scanProgress && scanProgress.total > 0
+      ? Math.min(100, Math.round((scanProgress.done / scanProgress.total) * 100))
+      : 0;
 
   return (
     <section className="panel p-5 space-y-4">
@@ -52,61 +182,141 @@ export function BenchmarkPanel({ routingMode }: { routingMode: RoutingMode }) {
         <div>
           <h2 className="font-display text-base font-medium flex items-center gap-2">
             <BarChart3 className="w-4 h-4 text-[var(--accent)]" />
-            Measured Model Leaderboard
+            Ranker v2 · Full Catalog Scanner &amp; Eval Leaderboard
           </h2>
           <p className="text-xs text-[var(--ink-muted)] mt-0.5">
-            Live 4-task suite (Strict JSON, Logic Trap, Python AST, Instruction Follow) using your connected keys. Feeds straight into FRIDAY&apos;s ranker.
+            Wave-scans every model (200–1,000+) in parallel across providers, short-circuits dead 429/403 buckets in &lt;1s, and ranks LIVE winners cleanly.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            disabled={running}
+            disabled={running || probing}
             onClick={resetMetrics}
             className="focus-ring btn-quiet px-3 py-1.5 text-xs"
           >
             Reset stats
           </button>
+          {probing ? (
+            <button
+              type="button"
+              onClick={stopScan}
+              className="focus-ring btn-quiet inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs text-amber-800 border-amber-500/40"
+            >
+              <Square className="w-3 h-3 fill-current" />
+              Stop scan
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={running}
+              onClick={scanAllNow}
+              className="focus-ring btn-quiet inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium"
+            >
+              <Activity className="w-3.5 h-3.5 text-emerald-700" />
+              Scan &amp; Rank All
+            </button>
+          )}
           <button
             type="button"
-            disabled={running}
+            disabled={running || probing}
             onClick={runNow}
             className="focus-ring btn-primary inline-flex items-center gap-1.5 px-4 py-1.5 text-xs"
           >
             {running && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-            {running ? 'Benchmarking...' : 'Run Benchmark'}
+            {running ? 'Evaluating...' : 'Eval Top Live'}
           </button>
         </div>
       </div>
 
+      {scanProgress && (
+        <div className="space-y-1.5 rounded-xl border border-[var(--border-subtle)] bg-black/[0.02] px-3.5 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-[var(--ink-secondary)]">
+            <span>
+              {probing ? `Wave ${scanProgress.wave} scanning…` : `Finished in ${scanProgress.wave} wave(s)`}{' '}
+              · <strong>{scanProgress.done} / {scanProgress.total}</strong> ({scanPct}%)
+            </span>
+            <span>
+              <strong className="text-emerald-700">{scanProgress.live} LIVE</strong>
+              {' · '}{scanProgress.cooldown} cd
+              {' · '}{scanProgress.dead} dead
+              {' · '}{scanProgress.skipped} skipped
+            </span>
+          </div>
+          <div className="h-1.5 w-full rounded-full bg-black/[0.08] overflow-hidden">
+            <div
+              className="h-full rounded-full bg-emerald-600 transition-all duration-300"
+              style={{ width: `${scanPct}%` }}
+            />
+          </div>
+        </div>
+      )}
+
+      {provHealth.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {provHealth.map((ph) => (
+            <span
+              key={ph.provider}
+              className="font-mono text-[10.5px] px-2.5 py-1 rounded-full border border-[var(--border-subtle)] bg-white/60 text-[var(--ink-secondary)] tabular-nums"
+            >
+              <strong className="uppercase">{ph.provider}</strong>:{' '}
+              <span className={ph.live > 0 ? 'text-emerald-700 font-semibold' : ''}>{ph.live} live</span>
+              {ph.cooldown > 0 ? ` · ${ph.cooldown} cd` : ''}
+              {ph.dead > 0 ? ` · ${ph.dead} dead` : ''}
+              {ph.circuit_open ? ' · paused' : ''}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {notice && <div className="text-xs text-[var(--ink-secondary)] bg-black/[0.03] rounded-lg px-3 py-2">{notice}</div>}
       {err && <div className="text-xs text-[var(--status-err)]">{err}</div>}
 
       {results.length === 0 ? (
         <p className="text-xs text-[var(--ink-muted)]">
-          No measured benchmarks yet. Run once to replace cold-start heuristics with real scores.
+          Click <strong>Scan &amp; Rank All</strong> to sweep every model across all providers and automatically score the top LIVE winners.
         </p>
       ) : (
         <div className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
-          {results.slice(0, 12).map((r) => (
-            <div key={`${r.provider}:${r.model}`} className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="min-w-0">
-                <div className="font-medium truncate text-[var(--ink-primary)]">{r.model}</div>
-                <div className="text-[11px] text-[var(--ink-muted)]">
-                  {r.provider} · {r.passed_count}/{r.total_tasks} passed
-                  {r.avg_ttft_ms != null ? ` · TTFT ${Math.round(r.avg_ttft_ms)}ms` : ''}
-                  {r.avg_latency_ms != null ? ` · avg ${Math.round(r.avg_latency_ms)}ms` : ''}
+          {results.slice(0, 16).map((r) => {
+            const isInfra = Boolean(r.infra_error);
+            const firstDetail = r.tasks?.[0]?.detail;
+            return (
+              <div key={`${r.provider}:${r.model}`} className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="min-w-0">
+                  <div className="font-medium truncate text-[var(--ink-primary)]">{r.model}</div>
+                  <div className="text-[11px] text-[var(--ink-muted)] truncate">
+                    {isInfra ? (
+                      <>
+                        {r.provider} · skipped ({firstDetail || r.error_label || 'infra error'})
+                      </>
+                    ) : (
+                      <>
+                        {r.provider} · {r.passed_count}/{r.total_tasks} passed
+                        {r.avg_ttft_ms != null ? ` · TTFT ${Math.round(r.avg_ttft_ms)}ms` : ''}
+                        {r.avg_latency_ms != null ? ` · avg ${Math.round(r.avg_latency_ms)}ms` : ''}
+                        {r.avg_tps != null ? ` · ${r.avg_tps.toFixed(0)} tok/s` : ''}
+                      </>
+                    )}
+                  </div>
                 </div>
+                {isInfra ? (
+                  <span className="font-mono text-[10.5px] px-2.5 py-0.5 rounded-full border border-amber-500/30 bg-amber-500/10 text-amber-800 shrink-0">
+                    {r.error_label || 'Infra Skip'}
+                  </span>
+                ) : (
+                  <span
+                    className="font-mono text-xs px-2.5 py-0.5 rounded-full border border-[var(--border-subtle)] tabular-nums shrink-0"
+                    style={{
+                      color: r.score_pct >= 75 ? 'var(--status-ok)' : r.score_pct >= 50 ? 'var(--status-warn)' : 'var(--status-err)',
+                    }}
+                  >
+                    {r.score_pct}%
+                  </span>
+                )}
               </div>
-              <span
-                className="font-mono text-xs px-2.5 py-0.5 rounded-full border border-[var(--border-subtle)] tabular-nums"
-                style={{
-                  color: r.score_pct >= 75 ? 'var(--status-ok)' : r.score_pct >= 50 ? 'var(--status-warn)' : 'var(--status-err)',
-                }}
-              >
-                {r.score_pct}%
-              </span>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </section>

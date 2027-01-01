@@ -20,6 +20,7 @@ from app.services.model_ranker import (
     RoutingRole,
     rank_models_for_role,
     record_model_outcome,
+    select_cascade_candidates,
 )
 from app.services.personalities import build_system_prompt
 from app.services.workspace import ensure_root_valid, make_unified_diff, read_workspace_file
@@ -313,7 +314,7 @@ async def run_supervised_task(
                 role_db.commit()
                 return
 
-            candidates = ranked[:4]
+            candidates = select_cascade_candidates(ranked, max_total=8, skip_dead=True)
             pack = role_db.query(RoleBrainPack).filter(RoleBrainPack.role == role_id).first()
             effective_directive = format_brain_pack_directive(spec.directive, pack)
             user_prompt = (
