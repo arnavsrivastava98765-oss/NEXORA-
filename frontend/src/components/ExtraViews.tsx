@@ -182,6 +182,7 @@ const ENV_VAR_LABELS: Record<string, string> = {
   openai: 'OPENAI_API_KEY',
   anthropic: 'ANTHROPIC_API_KEY',
   gemini: 'GEMINI_API_KEY',
+  gemini_cloud: 'GEMINI_CLOUD_API_KEY',
   sarvam: 'SARVAM_API_KEY',
   apinex: 'APINEX_API_KEY',
   deepseek: 'DEEPSEEK_API_KEY',

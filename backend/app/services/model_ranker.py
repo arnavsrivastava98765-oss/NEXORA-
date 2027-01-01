@@ -125,7 +125,7 @@ _COLD_START_UNRESPONSIVE_NVIDIA = frozenset(
 _DEAD_ERROR_KINDS = frozenset(
     {"not_found_404", "auth_401", "billing_402", "forbidden_403", "not_enabled_400"}
 )
-_PER_MODEL_429_PROVIDERS = frozenset({"gemini", "openai", "nvidia", "groq"})
+_PER_MODEL_429_PROVIDERS = frozenset({"gemini", "gemini_cloud", "openai", "nvidia", "groq"})
 _PROVIDER_TRIP_KINDS = frozenset({"auth_401", "billing_402", "forbidden_403", "quota_429"})
 
 

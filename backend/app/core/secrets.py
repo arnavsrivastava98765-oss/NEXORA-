@@ -42,6 +42,7 @@ SECRET_ENV_MAP: dict[str, str] = {
     "openai": "OPENAI_API_KEY",
     "anthropic": "ANTHROPIC_API_KEY",
     "gemini": "GEMINI_API_KEY",
+    "gemini_cloud": "GEMINI_CLOUD_API_KEY",
     "sarvam": "SARVAM_API_KEY",
     "apinex": "APINEX_API_KEY",
     "deepseek": "DEEPSEEK_API_KEY",
@@ -59,6 +60,14 @@ SECRET_ENV_ALIASES: dict[str, tuple[str, ...]] = {
     "groq": ("GROQ_KEY", "GROQ_API_KEYS", "GROQCLOUD_API_KEY", "GROQ_CLOUD_API_KEY"),
     "openai": ("OPEN_AI_API_KEY", "OPENAI_KEY", "OPEN_AI_KEY"),
     "gemini": ("GOOGLE_API_KEY", "GEMINI_KEY"),
+    "gemini_cloud": (
+        "GEMINI_CLOUDAPIKEY",
+        "GEMINI_CLOUD_KEY",
+        "VERTEX_AI_API_KEY",
+        "VERTEX_API_KEY",
+        "GCP_GEMINI_API_KEY",
+        "GOOGLE_CLOUD_API_KEY",
+    ),
     "openrouter": ("OPEN_ROUTER_API_KEY", "OPENROUTER_KEY"),
     "anthropic": ("CLAUDE_API_KEY", "ANTHROPIC_KEY"),
     "sarvam": (
@@ -114,6 +123,51 @@ def _clean_secret_value(raw: str) -> str:
     return val
 
 
+# Safe fuzzy env-name matching so slight naming typos (e.g. GROQ_API_KEYS, GEMINI_CLOUDAPIKEY)
+# auto-connect immediately without waiting for code changes. Zero secret values ever logged.
+_SLOT_FUZZY_MATCHERS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "gemini_cloud": (("GEMINI", "CLOUD"), ("VERTEX",)),
+    "nvidia": (("NVIDIA",),),
+    "groq": (("GROQ",),),
+    "openrouter": (("OPENROUTER",), ("OPEN_ROUTER",)),
+    "anthropic": (("ANTHROPIC",), ("CLAUDE",)),
+    "sarvam": (("SARVAM",), ("INDUS",)),
+    "apinex": (("APINEX",),),
+    "deepseek": (("DEEPSEEK",), ("DEEP_SEEK",)),
+    "cloudflare": (("CLOUDFLARE",), ("CF_API",)),
+}
+_FUZZY_DENY = (
+    "SECRET",
+    "PASS",
+    "PWD",
+    "DATABASE",
+    "POSTGRES",
+    "VERCEL",
+    "NEXORA",
+    "ACCOUNT_ID",
+    "BASE_URL",
+    "_URL",
+    "_NAME",
+    "CLOUDFLARE_ID",
+)
+
+
+def _find_fuzzy_env_secret(slot: str) -> str:
+    groups = _SLOT_FUZZY_MATCHERS.get(slot)
+    if not groups:
+        return ""
+    for raw_k, raw_v in os.environ.items():
+        ku = raw_k.upper()
+        if any(d in ku for d in _FUZZY_DENY):
+            continue
+        if any(all(tok in ku for tok in grp) for grp in groups):
+            # Avoid matching generic GEMINI_API_KEY for gemini_cloud or vice versa
+            cleaned = _clean_secret_value(raw_v)
+            if cleaned:
+                return cleaned
+    return ""
+
+
 def get_secret(name: str, settings: Settings) -> tuple[str | None, SecretSource]:
     """Read secret strictly server-side: env / Settings first, then OS keyring."""
     env_key = SECRET_ENV_MAP.get(name)
@@ -142,6 +196,11 @@ def get_secret(name: str, settings: Settings) -> tuple[str | None, SecretSource]
         alias_val = _clean_secret_value(os.environ.get(alias, ""))
         if alias_val:
             return alias_val, "env"
+
+    # Safe fuzzy token match so future keys with slightly varied env names auto-connect!
+    fuzzy_val = _find_fuzzy_env_secret(name)
+    if fuzzy_val:
+        return fuzzy_val, "env"
 
     # Fall back to OS Credential Manager (never plaintext SQLite)
     kr = _keyring_module()

@@ -26,6 +26,7 @@ ProviderId = Literal[
     "openai",
     "anthropic",
     "gemini",
+    "gemini_cloud",
     "sarvam",
     "apinex",
     "deepseek",
@@ -1441,6 +1442,204 @@ class DeepSeekAdapter(OpenAICompatibleBaseAdapter):
         ]
 
 
+class GeminiCloudAdapter(GeminiAdapter):
+    """Google Cloud Vertex AI Express Mode (90-day free API key) with generativelanguage fallback."""
+
+    id: ProviderId = "gemini_cloud"
+    label = "Gemini Cloud (90-day)"
+    local = False
+    _EXPRESS_CATALOG: tuple[str, ...] = (
+        "gemini-4-hydrogen",
+        "gemini-4-helium",
+        "gemini-4-carbon",
+        "gemini-4-neon",
+        "gemini-3.8-flash",
+        "gemini-3.7-flash",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3-flash-preview",
+        "gemini-3.1-pro-preview",
+        "gemini-3.1-flash-lite",
+        "gemini-2.5-pro",
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-2.0-flash",
+    )
+
+    def _base_url(self) -> str:
+        return validate_remote_provider_url(
+            self.settings.gemini_cloud_base_url, allow_loopback_http=False
+        )
+
+    def _headers(self) -> dict[str, str]:
+        key, _ = get_secret("gemini_cloud", self.settings)
+        if not key:
+            raise ProviderError(
+                "Gemini Cloud is not configured. Add GEMINI_CLOUD_API_KEY in Vercel env and Redeploy.",
+                provider=self.id,
+            )
+        return {"x-goog-api-key": key, "Content-Type": "application/json"}
+
+    def status(self) -> ProviderStatus:
+        st = get_secret_status("gemini_cloud", self.settings)
+        return ProviderStatus(
+            id=self.id,
+            label=self.label,
+            configured=bool(st.configured),
+            local=False,
+            hosted_disclosure_required=True,
+            secret_source=st.source,
+            endpoint_host=self.settings.gemini_cloud_base_url,
+            verification_status="untested" if st.configured else "not_configured",
+            note="Google Cloud / Vertex AI Express Mode (90-day free trial key, global endpoint).",
+        )
+
+    async def list_models(self) -> list[ModelInfo]:
+        # Try standard Gemini list endpoint first; if Vertex Express Mode rejects it, return official catalog
+        headers = self._headers()
+        try:
+            g_base = validate_remote_provider_url(
+                self.settings.gemini_base_url, allow_loopback_http=False
+            )
+            data = await self._get_json_with_retry(f"{g_base}/models", headers=headers)
+            out: list[ModelInfo] = []
+            if isinstance(data, dict):
+                for item in data.get("models", []):
+                    methods = item.get("supportedGenerationMethods") or []
+                    if "generateContent" not in methods:
+                        continue
+                    mid = str(item.get("name", "")).removeprefix("models/")
+                    if not mid:
+                        continue
+                    ctx = item.get("inputTokenLimit")
+                    out.append(
+                        ModelInfo(
+                            provider="gemini_cloud",
+                            id=mid,
+                            display_name=str(item.get("displayName") or mid),
+                            local=False,
+                            context_length=int(ctx) if isinstance(ctx, int) else None,
+                            capabilities_known=isinstance(ctx, int),
+                        )
+                    )
+            if out:
+                return out
+        except ProviderError as exc:
+            if exc.status_code not in {400, 401, 403, 404, 405}:
+                raise
+        return [
+            ModelInfo(
+                provider="gemini_cloud",
+                id=mid,
+                display_name=mid,
+                local=False,
+                context_length=1_000_000,
+                capabilities_known=True,
+            )
+            for mid in self._EXPRESS_CATALOG
+        ]
+
+    async def stream_chat(self, payload: ChatPayload) -> AsyncIterator[StreamChunk]:
+        # Try Vertex AI Express Mode first; cleanly fall back to generativelanguage on 400/403/404
+        headers = self._headers()
+        safe_model = validate_model_id(payload.model, gemini=True)
+        low_m = payload.model.lower()
+        no_sys_inst = "antigravity" in low_m or low_m.startswith("gemma-")
+        is_heavy = any(t in low_m for t in ("gemini-4", "gemini-3", "-pro", "gemma-4", "flash-latest"))
+        raw_filtered = [m for m in payload.messages if m.get("role") in {"user", "assistant"}]
+        contents: list[dict[str, Any]] = []
+        for idx, m in enumerate(raw_filtered):
+            parts: list[dict[str, Any]] = [{"text": m.get("content", "")}]
+            if payload.images and idx == len(raw_filtered) - 1 and m.get("role") == "user":
+                for img in payload.images[:3]:
+                    b64 = img.get("data_b64", "")
+                    if b64:
+                        parts.append(
+                            {"inlineData": {"mimeType": img.get("mime_type", "image/png"), "data": b64}}
+                        )
+            contents.append({"role": "model" if m.get("role") == "assistant" else "user", "parts": parts})
+        if payload.system_prompt and no_sys_inst and contents:
+            contents[0]["parts"].insert(0, {"text": f"[Instructions]\n{payload.system_prompt}\n\n"})
+        gen_cfg: dict[str, Any] = {
+            "maxOutputTokens": max(payload.max_tokens, 4096) if is_heavy else payload.max_tokens,
+        }
+        if not is_heavy:
+            gen_cfg["temperature"] = payload.temperature
+        body: dict[str, Any] = {"contents": contents, "generationConfig": gen_cfg}
+        if payload.system_prompt and not no_sys_inst:
+            body["systemInstruction"] = {"parts": [{"text": payload.system_prompt}]}
+
+        urls = (
+            f"{self._base_url()}/models/{safe_model}:streamGenerateContent?alt=sse",
+            f"{validate_remote_provider_url(self.settings.gemini_base_url, allow_loopback_http=False)}/models/{safe_model}:streamGenerateContent?alt=sse",
+        )
+        last_err: ProviderError | None = None
+        for idx, url in enumerate(urls):
+            emitted_text = False
+            emitted_thinking = False
+            usage = UsageInfo()
+            try:
+                read_t = 30.0 if is_heavy else 15.0
+                async with _safe_client(self.settings.nexora_provider_timeout_seconds, stream_read_s=read_t) as client:
+                    async with client.stream("POST", url, headers=headers, json=body) as resp:
+                        if 300 <= resp.status_code < 400:
+                            raise ProviderError(
+                                f"Gemini Cloud returned unexpected redirect (HTTP {resp.status_code}).",
+                                provider=self.id,
+                                status_code=resp.status_code,
+                            )
+                        if resp.status_code >= 400:
+                            txt = (await resp.aread()).decode("utf-8", errors="replace")
+                            perr = _normalize_http_error(self.id, resp.status_code, txt)
+                            if idx == 0 and resp.status_code in {400, 401, 403, 404}:
+                                last_err = perr
+                                continue
+                            raise perr
+                        async for raw_line in resp.aiter_lines():
+                            kind, val = parse_sse_lines(raw_line)
+                            if kind != "data" or not val:
+                                continue
+                            try:
+                                obj = json.loads(val)
+                            except json.JSONDecodeError:
+                                continue
+                            um = obj.get("usageMetadata")
+                            if isinstance(um, dict):
+                                usage.prompt_tokens = um.get("promptTokenCount")
+                                usage.completion_tokens = um.get("candidatesTokenCount")
+                                usage.total_tokens = um.get("totalTokenCount")
+                            cands = obj.get("candidates") or []
+                            if cands:
+                                cparts = (cands[0].get("content") or {}).get("parts") or []
+                                for part in cparts:
+                                    if part.get("thought") is True:
+                                        if not emitted_text and not emitted_thinking:
+                                            emitted_thinking = True
+                                            yield StreamChunk(thinking=True)
+                                        continue
+                                    txt = part.get("text")
+                                    if isinstance(txt, str) and txt:
+                                        emitted_text = True
+                                        yield StreamChunk(delta=txt)
+                        if not emitted_text:
+                            yield StreamChunk(error="Gemini Cloud stream ended with empty response.", done=True)
+                            return
+                        yield StreamChunk(
+                            done=True,
+                            usage=usage if usage.total_tokens is not None else None,
+                        )
+                        return
+            except (httpx.ConnectError, httpx.TimeoutException) as exc:
+                raise ProviderError(
+                    f"Network error contacting Gemini Cloud: {type(exc).__name__}",
+                    provider=self.id,
+                    retryable=True,
+                ) from exc
+        if last_err is not None:
+            raise last_err
+
+
 def build_adapters(
     settings: Settings,
     overrides: dict[str, str] | None = None,
@@ -1455,6 +1654,7 @@ def build_adapters(
         "openai": OpenAIAdapter(settings),
         "anthropic": AnthropicAdapter(settings),
         "gemini": GeminiAdapter(settings),
+        "gemini_cloud": GeminiCloudAdapter(settings),
         "sarvam": SarvamAdapter(settings),
         "apinex": ApinexAdapter(settings),
         "deepseek": DeepSeekAdapter(settings),

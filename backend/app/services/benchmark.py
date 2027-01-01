@@ -28,7 +28,7 @@ SUITE_VERSION = 2
 _INFRA_ABORT_KINDS = frozenset(
     {"quota_429", "auth_401", "billing_402", "forbidden_403", "not_found_404", "timeout", "server_5xx", "empty"}
 )
-_PER_MODEL_429_PROVIDERS = frozenset({"gemini", "openai", "nvidia", "groq"})
+_PER_MODEL_429_PROVIDERS = frozenset({"gemini", "gemini_cloud", "openai", "nvidia", "groq"})
 _PROVIDER_STOP_KINDS = frozenset({"auth_401", "forbidden_403"})
 
 

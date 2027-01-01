@@ -83,6 +83,9 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
 
+    gemini_cloud_api_key: str = ""
+    gemini_cloud_base_url: str = "https://aiplatform.googleapis.com/v1/publishers/google"
+
     sarvam_api_key: str = ""
     sarvam_base_url: str = "https://api.sarvam.ai/v2"
 
